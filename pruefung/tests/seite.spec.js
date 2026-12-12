@@ -95,6 +95,8 @@ test.describe("Flugsuche im Browser", () => {
       const knopf = page.locator("#samples [data-c]").nth(i);
       const code = await knopf.getAttribute("data-c");
       await knopf.click();
+      // warten, bis die Bordkarte den neuen Flug zeigt (sonst prüft der Test noch den vorigen)
+      await expect(page.locator("#out")).toContainText(code.replace(/^([A-Z0-9]{2})/, "$1 "));
       // Flüge mit mehreren Abschnitten zeigen erst eine Auswahl
       const abschnitt = page.locator("#out [data-leg]").first();
       if (await abschnitt.isVisible().catch(() => false) && !(await page.locator("#karte").count())) await abschnitt.click();
