@@ -1,0 +1,5 @@
+node_modules/
+bericht/
+test-results/
+lighthouse-bericht/
+.lighthouseci/

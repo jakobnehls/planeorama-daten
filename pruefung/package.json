@@ -1,0 +1,14 @@
+{
+  "name": "planeorama-pruefung",
+  "private": true,
+  "description": "Automatische Prüfungen der PlaneOrama-Seite (Playwright + Lighthouse CI)",
+  "license": "MIT",
+  "scripts": {
+    "test": "playwright test",
+    "lighthouse": "lhci autorun"
+  },
+  "devDependencies": {
+    "@lhci/cli": "0.17.0",
+    "@playwright/test": "1.66.0"
+  }
+}
