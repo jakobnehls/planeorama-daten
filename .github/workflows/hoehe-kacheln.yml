@@ -27,8 +27,9 @@ jobs:
       - run: pip install rasterio numpy scipy pillow
       - name: ETOPO 2022 (60″, Ice Surface) laden
         run: |
-          curl -fL --retry 5 --retry-delay 20 -o etopo.tif \
-            "https://www.ngdc.noaa.gov/thredds/fileServer/global/ETOPO2022/60s/60s_surface_elev_gtif/ETOPO_2022_v1_60s_N90W180_surface.tif"
+          D=ETOPO_2022_v1_60s_N90W180_surface.tif
+          curl -fL --retry 5 --retry-delay 20 -o etopo.tif "https://www.ngdc.noaa.gov/mgg/global/relief/ETOPO2022/data/60s/60s_surface_elev_gtif/$D" \
+            || curl -fL --retry 5 --retry-delay 20 -o etopo.tif "https://www.ngdc.noaa.gov/thredds/fileServer/global/ETOPO2022/60s/60s_surface_elev_gtif/$D"
           ls -la etopo.tif
       - run: python3 karte/hoehe_kacheln.py etopo.tif ausgabe --maxzoom 6
       - name: In Zweig hoehe-kacheln ablegen
