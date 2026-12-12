@@ -7,10 +7,11 @@ Lizenz: NOAA verzichtet weltweit auf alle Rechte (CC0 1.0). Frei für jede Nutzu
 ausgenommen Navigation. Zitiervorschlag: NOAA National Centers for Environmental Information. 2022:
 ETOPO 2022 15 Arc-Second Global Relief Model. https://doi.org/10.25921/fd45-gt74
 
-Ausgabe: Kacheln im „Terrarium“-Format (Höhe in Metern = R*256 + G + B/256 − 32768), 512 × 512 Pixel,
-Zoomstufen 0–6 im Web-Mercator-Raster ({z}/{x}/{y}.png). Meer wird auf 0 m gesetzt (die Karte zeigt
+Ausgabe: WebP-Kacheln (verlustfrei) im „Terrarium“-Format (Höhe in Metern = R*256 + G + B/256 − 32768), 512 × 512 Pixel,
+Zoomstufen 0–6 im Web-Mercator-Raster ({z}/{x}/{y}.webp). Höhen auf 10 m gerundet (viermal kleinere Dateien,
+bei fast 2 km Rasterweite ohne sichtbaren Unterschied). Meer wird auf 0 m gesetzt (die Karte zeigt
 kein Meeresbodenrelief). Kacheln, die nur Meer enthalten, werden weggelassen; die Seite liefert dafür
-eine flache Ersatzkachel (leer.png). So bleiben wir weit unter dem Cloudflare-Rahmen von 20.000 Dateien.
+eine flache Ersatzkachel (leer.webp). So bleiben wir weit unter dem Cloudflare-Rahmen von 20.000 Dateien.
 
 Aufruf: python3 hoehe_kacheln.py <etopo.tif> <ausgabeordner> [--maxzoom 6]
 """
@@ -34,8 +35,8 @@ def lesen(pfad):
 
 
 def terrarium(h):
-    """Höhe (m, ganze Zahl) → RGB im Terrarium-Format."""
-    v = np.rint(h).astype(np.int32) + 32768
+    """Höhe (m, auf 10 m gerundet) → RGB im Terrarium-Format."""
+    v = (np.rint(h / 10) * 10).astype(np.int32) + 32768
     rgb = np.zeros(h.shape + (3,), np.uint8)
     rgb[..., 0] = (v >> 8) & 255
     rgb[..., 1] = v & 255
@@ -77,13 +78,13 @@ def main():
                     continue  # nur Meer
                 d = os.path.join(ziel, str(z), str(x))
                 os.makedirs(d, exist_ok=True)
-                p = os.path.join(d, f"{y}.png")
-                Image.fromarray(terrarium(h), "RGB").save(p, compress_level=9)
+                p = os.path.join(d, f"{y}.webp")
+                Image.fromarray(terrarium(h), "RGB").save(p, "WEBP", lossless=True, method=5)
                 zahl += 1
                 groesse += os.path.getsize(p)
         gesamt += zahl
         print(f"  Zoom {z}: {zahl} von {n * n} Kacheln", flush=True)
-    Image.fromarray(terrarium(np.zeros((GROESSE, GROESSE))), "RGB").save(os.path.join(ziel, "leer.png"), compress_level=9)
+    Image.fromarray(terrarium(np.zeros((GROESSE, GROESSE))), "RGB").save(os.path.join(ziel, "leer.webp"), "WEBP", lossless=True, method=5)
     print(f"{gesamt} Kacheln, zusammen {groesse / 1e6:.1f} MB", flush=True)
 
 
