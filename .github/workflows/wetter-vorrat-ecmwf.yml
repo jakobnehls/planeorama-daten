@@ -1,0 +1,36 @@
+# Wettervorrat Version 2: ECMWF IFS 0,25° (CC BY 4.0) + Sicht/Wolkenuntergrenze aus NOAA GFS (CC0) in den
+# Cloudflare-Speicher WETTER (Workers KV). 288 Schreibzugriffe je Lauf, 2 Läufe am Tag (Rahmen: 1.000/Tag).
+# Zeiten: kurz nach Veröffentlichung der ECMWF-Läufe 00z und 12z (auf AWS ca. 8 bzw. 20 Uhr UTC).
+name: Wettervorrat (ECMWF → Cloudflare KV)
+on:
+  schedule:
+    - cron: "47 8 * * *"
+    - cron: "47 20 * * *"
+  workflow_dispatch:
+    inputs:
+      trocken:
+        description: "Nur testen, nichts hochladen"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: wetter-vorrat-ecmwf
+  cancel-in-progress: false
+jobs:
+  vorrat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: wetter
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install eccodes numpy
+      - run: python3 wetter/vorrat_ecmwf.py ${{ inputs.trocken && '--trocken' || '' }}
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          KV_NAMESPACE: a524a7086b6d4272b8a4a275088b4222
