@@ -1,0 +1,9 @@
+PlaneOrama – Höhenkacheln (Relief und 3D-Gelände)
+
+Quelle: NOAA National Centers for Environmental Information. 2022: ETOPO 2022 15 Arc-Second Global Relief Model
+(hier die 60-Bogensekunden-Fassung, Ice Surface). https://doi.org/10.25921/fd45-gt74
+
+NOAA verzichtet weltweit auf alle Urheber- und verwandten Rechte an diesen Daten (Creative Commons Zero 1.0).
+Nicht für die Navigation bestimmt.
+
+Verändert: in Web-Mercator-Kacheln (Terrarium-Format) umgerechnet, Meer auf 0 m gesetzt.
