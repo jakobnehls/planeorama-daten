@@ -1,0 +1,3 @@
+wikidata_staedte.json: Daten aus Wikidata (CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/).
+Auswahl der Orte: Natural Earth (gemeinfrei, https://www.naturalearthdata.com/).
+Erzeugt von https://github.com/jakobnehls/planeorama-daten (wikidata/bekanntheit.py).
