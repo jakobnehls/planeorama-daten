@@ -1,0 +1,55 @@
+# Lebenszeichen: schützt die Zeitpläne vor der 60-Tage-Abschaltung.
+# GitHub schaltet in öffentlichen Repos alle Zeitpläne ab, wenn 60 Tage lang nichts im Repo passiert ist
+# (der Wettervorrat schreibt nur nach Cloudflare, das zählt nicht).
+# Doppelter Schutz, einmal pro Woche (ca. 10 Sekunden, kostenlos):
+#   1. Alle Abläufe mit Zeitplan über die GitHub-Schnittstelle „einschalten“. Das setzt den Zähler zurück
+#      und schaltet einen schon abgeschalteten Ablauf wieder ein.
+#   2. Falls die letzte Änderung im Repo älter als 45 Tage ist: ein leerer Commit „Lebenszeichen“.
+#      Er ändert keine Datei und startet keine anderen Abläufe.
+name: Lebenszeichen (gegen 60-Tage-Abschaltung)
+on:
+  schedule:
+    - cron: "17 3 * * 1" # montags ca. 4:17 Uhr deutscher Zeit
+  workflow_dispatch:
+permissions:
+  contents: write # für den leeren Commit
+  actions: write # für das Einschalten der Abläufe
+concurrency:
+  group: lebenszeichen
+  cancel-in-progress: false
+jobs:
+  lebenszeichen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - name: Abläufe mit Zeitplan eingeschaltet halten
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          fehler=0
+          for wf in wetter-vorrat-ecmwf.yml pruefung.yml lebenszeichen.yml; do
+            if [ -f ".github/workflows/$wf" ]; then
+              if gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/enable" --silent; then
+                echo "eingeschaltet: $wf"
+              else
+                echo "::warning::Konnte $wf nicht einschalten"; fehler=1
+              fi
+            fi
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows" --jq '.workflows[] | "\(.state)\t\(.path)"'
+          exit $fehler
+      - name: Leerer Commit, wenn die letzte Änderung älter als 45 Tage ist
+        if: always()
+        run: |
+          letzte=$(git log -1 --format=%ct)
+          tage=$(( ( $(date +%s) - letzte ) / 86400 ))
+          echo "Letzte Änderung vor $tage Tagen."
+          if [ "$tage" -ge 45 ]; then
+            git config user.name "Jakob Nehls"
+            git config user.email "${{ github.actor }}@users.noreply.github.com"
+            git commit --allow-empty -m "Lebenszeichen: Zeitpläne aktiv halten (letzte Änderung vor $tage Tagen)"
+            git push
+          fi
