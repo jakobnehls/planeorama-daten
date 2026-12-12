@@ -7,7 +7,7 @@ Quellen und Lizenzen (geprüft 07.12.2026):
   - ECMWF IFS Open Data, © ECMWF, CC BY 4.0 – kommerzielle Nutzung und Weitergabe erlaubt, Quellenangabe Pflicht.
     Abgerufen über das ECMWF-Portal data.ecmwf.int (nur eine Verbindung gleichzeitig, weit unter der Grenze von
     500–2000), ersatzweise über die AWS-Kopie (s3://ecmwf-forecasts; antwortete im Test oft mit 503). Felder: Wolken tief/mittel/hoch (lcc/mcc/hcc), Wind 10 m (10u/10v),
-    Niederschlagsart (ptype) und -stärke (tprate), Temperatur 2 m (2t).
+    Niederschlagsart (ptype) und -stärke (tprate), Temperatur 2 m (2t), Höhenwind 250 hPa (u/v, ca. 10–11 km Höhe).
   - NOAA GFS 0,25° (CC0 / gemeinfrei, Quellenangabe erbeten): nur Sicht (VIS) und Wolkenuntergrenze
     (HGT cloud ceiling minus Geländehöhe), weil ECMWF Open Data beides nicht enthält.
 
@@ -19,6 +19,9 @@ Felder je Punkt und Zeitschritt, je 1 Byte:
   6 Wolkenuntergrenze über Grund (100 m; 254 = keine Wolkendecke, 255 = fehlt/unsicher)
   7 Niederschlagsart (Bits: 1 Regen, 2 Schnee, 4 gefrierender Regen)
   8 Temperatur 2 m (°C + 100; 255 = fehlt)   (neu 12.12.2026, hinten angehängt: alte Felder behalten ihre Nummer)
+  9 Höhenwind u 250 hPa  10 Höhenwind v 250 hPa   (neu 12.12.2026, für die Korridor-Wahl nach Rückenwind)
+    je in 2-Knoten-Schritten: Wert = round(kn / 2) + 128, also −254 … +254 kn; 0 = fehlt.
+    (Strahlströme erreichen über 200 kn, deshalb gröber als der Bodenwind.)
 Kachel = gzip( Bytes [Feld][Zeitschritt][Zeile Süd→Nord][Spalte West→Ost] ).
 
 Vorsicht bei der Wolkenuntergrenze: Sie stammt aus einem anderen Modell (GFS). Passt sie nicht zu den
@@ -38,11 +41,11 @@ SCHRITTE = list(range(0, 145, 3))     # 6 Tage voraus (ECMWF 00z/12z: 3-Stunden-
 RES = 0.25
 KACHEL = 15
 NX = NY = int(KACHEL / RES)
-FELDER = ["low", "mid", "high", "u", "v", "vis", "ceil", "art", "t2"]
+FELDER = ["low", "mid", "high", "u", "v", "vis", "ceil", "art", "t2", "u250", "v250"]
 EC_PORTAL = "https://data.ecmwf.int/forecasts"
 EC = "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com"
 GFS = "https://noaa-gfs-bdp-pds.s3.amazonaws.com"
-QUELLE = ("ECMWF IFS Open Data © ECMWF, CC BY 4.0 (Wolken, Wind, Niederschlagsart, Temperatur); "
+QUELLE = ("ECMWF IFS Open Data © ECMWF, CC BY 4.0 (Wolken, Wind, Höhenwind 250 hPa, Niederschlagsart, Temperatur); "
           "NOAA GFS, CC0 (Sicht, Wolkenuntergrenze); verändert (Auszug, Raster 0,25°)")
 
 
@@ -124,6 +127,11 @@ def ec_schritt(lauf, s):
     ber = {}
     for z in idx.decode().strip().split("\n"):
         e = json.loads(z)
+        if e.get("levtype") == "pl" and str(e.get("levelist")) == "250" and e.get("param") in ("u", "v"):
+            name = e["param"] + "250"
+            if name not in ber:
+                ber[name] = (e["_offset"], e["_offset"] + e["_length"] - 1)
+            continue
         if e.get("levtype") != "sfc":
             continue
         name = {"lcc": "low", "mcc": "mid", "hcc": "high", "10u": "u", "10v": "v", "ptype": "ptype", "tprate": "rate", "2t": "t2"}.get(e.get("param"))
@@ -204,6 +212,10 @@ def kodieren(E, G, sfc):
     # Temperatur in 2 m Höhe: ECMWF liefert Kelvin. Gespeichert als ganze °C + 100 (also −100 … +150 °C), 255 = fehlt.
     t = E.get("t2", leer) - 273.15
     out["t2"] = np.where(np.isnan(t), 255, np.clip(np.rint(t) + 100, 0, 250)).astype(np.uint8)
+    # Höhenwind 250 hPa (m/s → kn), in 2-Knoten-Schritten, damit auch starke Strahlströme passen. 0 = fehlt.
+    for k in ("u250", "v250"):
+        x = E.get(k, leer)
+        out[k] = np.where(np.isnan(x), 0, np.clip(np.rint(x * KN / 2), -127, 127) + 128).astype(np.uint8)
     return out, int(widerspruch.sum())
 
 
@@ -215,7 +227,7 @@ def stichprobe(A, lauf):
         for s in (0, 2, 4):
             w = A[:, s, j, i]
             z.append(f"+{SCHRITTE[s]}h tief {w[0]} mittel {w[1]} hoch {w[2]} Wind {int(w[3]) - 128}/{int(w[4]) - 128} "
-                     f"Sicht {w[5]} Basis {w[6]} Art {w[7]}")
+                     f"Sicht {w[5]} Basis {w[6]} Art {w[7]} Höhenwind {(int(w[9]) - 128) * 2}/{(int(w[10]) - 128) * 2} kn")
         print(f"  {name}: " + " | ".join(z), flush=True)
 
 
