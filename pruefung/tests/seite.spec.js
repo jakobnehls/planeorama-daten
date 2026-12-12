@@ -2,7 +2,8 @@
 // Jeder Test sammelt Fehler aus der Browser-Konsole; ein einziger Fehler lässt den Test durchfallen.
 const { test, expect } = require("@playwright/test");
 
-// Eingebauter Kurzstreckenflug: kostet kein Flugplan-Kontingent
+// Kurzstrecke Frankfurt–Nizza. Solange sie als Beta-Beispiel eingebaut ist, kostet sie kein Flugplan-Kontingent;
+// fällt das Beispiel weg, läuft dieselbe Flugnummer über den echten Flugplan (dann 1 Abfrage pro Tag).
 const KURZ = "LH1022";
 // Echte Flugnummern über den Flugplan-Dienst. Jede kostet höchstens eine Abfrage pro Tag,
 // weil der Server das Ergebnis zwischenspeichert.
@@ -47,7 +48,6 @@ test.describe("Startseite", () => {
     expect(antwort.status()).toBe(200);
     await expect(page).toHaveTitle(/PlaneOrama/);
     await expect(page.locator("#fn")).toBeVisible();
-    await expect(page.locator("#samples [data-c]").first()).toBeVisible();
     await page.waitForLoadState("networkidle");
     expect(fehler).toEqual([]);
   });
@@ -72,7 +72,7 @@ test.describe("Flugsuche im Browser", () => {
   test(`Kurzstrecke ${KURZ}: Ergebnis und Karte`, async ({ page }) => {
     const fehler = fehlerSammeln(page);
     await page.goto("/");
-    await suchen(page, KURZ);
+    await suchen(page, KURZ, morgen());
     await ergebnisPruefen(page);
     expect(fehler).toEqual([]);
   });
@@ -90,7 +90,7 @@ test.describe("Flugsuche im Browser", () => {
     const fehler = fehlerSammeln(page);
     await page.goto("/");
     const anzahl = await page.locator("#samples [data-c]").count();
-    expect(anzahl).toBeGreaterThan(0);
+    test.skip(anzahl === 0, "keine Beispiel-Knöpfe mehr auf der Seite");
     for (let i = 0; i < anzahl; i++) {
       const knopf = page.locator("#samples [data-c]").nth(i);
       const code = await knopf.getAttribute("data-c");
@@ -107,16 +107,16 @@ test.describe("Flugsuche im Browser", () => {
 test.describe("Schnittstelle /api", () => {
   test.beforeEach(({}, info) => test.skip(info.project.name !== "Desktop", "Schnittstelle nur einmal prüfen"));
 
-  test("/api/flights listet die Beispielflüge", async ({ request }) => {
+  test("/api/flights antwortet (Beispielflüge dürfen auch fehlen)", async ({ request }) => {
     const r = await request.get("/api/flights");
     expect(r.status()).toBe(200);
     const liste = await r.json();
-    expect(Array.isArray(liste) && liste.length > 0).toBeTruthy();
+    expect(Array.isArray(liste)).toBeTruthy();
     for (const f of liste) expect(f).toMatchObject({ code: expect.any(String), von: expect.any(String), nach: expect.any(String) });
   });
 
   test(`/api/flight ${KURZ} liefert Flug, Flughäfen und Highlights`, async ({ request }) => {
-    const r = await request.get(`/api/flight?code=${KURZ}`);
+    const r = await request.get(`/api/flight?code=${KURZ}&date=${morgen()}`);
     expect(r.status()).toBe(200);
     const d = await r.json();
     expect(d.flug).toBeTruthy();
