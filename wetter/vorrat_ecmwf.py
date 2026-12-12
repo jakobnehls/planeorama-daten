@@ -30,7 +30,7 @@ Kachelgröße 15°: 288 Kacheln je Lauf. Bei 2 Läufen am Tag 576 Schreibzugriff
 Umgebung: CF_API_TOKEN, CF_ACCOUNT_ID (GitHub Secrets), KV_NAMESPACE.
 Aufruf: python3 vorrat_ecmwf.py [--trocken]   (--trocken: nichts hochladen, nur Größen und Stichproben ausgeben)
 """
-import base64, datetime, gzip, json, os, re, sys, time, urllib.request
+import base64, datetime, gzip, json, os, re, sys, time, urllib.error, urllib.request
 import numpy as np
 
 KN = 1.943844
@@ -261,8 +261,30 @@ def hochladen(eintraege, meta_eintrag):
     print("hochgeladen", flush=True)
 
 
+def schluessel_pruefen():
+    """Vor dem langen Herunterladen prüfen, ob Konto, Speicher und Schlüssel zusammenpassen."""
+    konto = os.environ.get("CF_ACCOUNT_ID", "").strip()
+    ns = os.environ.get("KV_NAMESPACE", "").strip()
+    if not os.environ.get("CF_API_TOKEN", "").strip():
+        raise SystemExit("Secret CF_API_TOKEN fehlt oder ist leer (GitHub: Settings → Secrets → Actions)")
+    if not konto:
+        raise SystemExit("Secret CF_ACCOUNT_ID fehlt oder ist leer")
+    url = f"https://api.cloudflare.com/client/v4/accounts/{konto}/storage/kv/namespaces/{ns}/keys?limit=10"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token_holen()}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            ok = json.load(r).get("success")
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"Cloudflare lehnt den Schlüssel ab ({e.code}): {e.read()[:300]!r}")
+    if not ok:
+        raise SystemExit("Cloudflare-Prüfung fehlgeschlagen")
+    print("Cloudflare-Schlüssel geprüft: Zugriff auf den Wetterspeicher klappt", flush=True)
+
+
 def main():
     trocken = "--trocken" in sys.argv
+    if not trocken:
+        schluessel_pruefen()
     ec = letzter_lauf(ec_url, SCHRITTE[-1])
     if not ec:
         raise SystemExit("Kein vollständiger ECMWF-Lauf gefunden")
