@@ -7,7 +7,7 @@ Quellen und Lizenzen (geprüft 07.12.2026):
   - ECMWF IFS Open Data, © ECMWF, CC BY 4.0 – kommerzielle Nutzung und Weitergabe erlaubt, Quellenangabe Pflicht.
     Abgerufen über das ECMWF-Portal data.ecmwf.int (nur eine Verbindung gleichzeitig, weit unter der Grenze von
     500–2000), ersatzweise über die AWS-Kopie (s3://ecmwf-forecasts; antwortete im Test oft mit 503). Felder: Wolken tief/mittel/hoch (lcc/mcc/hcc), Wind 10 m (10u/10v),
-    Niederschlagsart (ptype) und -stärke (tprate).
+    Niederschlagsart (ptype) und -stärke (tprate), Temperatur 2 m (2t).
   - NOAA GFS 0,25° (CC0 / gemeinfrei, Quellenangabe erbeten): nur Sicht (VIS) und Wolkenuntergrenze
     (HGT cloud ceiling minus Geländehöhe), weil ECMWF Open Data beides nicht enthält.
 
@@ -18,6 +18,7 @@ Felder je Punkt und Zeitschritt, je 1 Byte:
   5 Sicht (100 m, höchstens 25 km; 255 = fehlt)
   6 Wolkenuntergrenze über Grund (100 m; 254 = keine Wolkendecke, 255 = fehlt/unsicher)
   7 Niederschlagsart (Bits: 1 Regen, 2 Schnee, 4 gefrierender Regen)
+  8 Temperatur 2 m (°C + 100; 255 = fehlt)   (neu 12.12.2026, hinten angehängt: alte Felder behalten ihre Nummer)
 Kachel = gzip( Bytes [Feld][Zeitschritt][Zeile Süd→Nord][Spalte West→Ost] ).
 
 Vorsicht bei der Wolkenuntergrenze: Sie stammt aus einem anderen Modell (GFS). Passt sie nicht zu den
@@ -37,11 +38,11 @@ SCHRITTE = list(range(0, 145, 3))     # 6 Tage voraus (ECMWF 00z/12z: 3-Stunden-
 RES = 0.25
 KACHEL = 15
 NX = NY = int(KACHEL / RES)
-FELDER = ["low", "mid", "high", "u", "v", "vis", "ceil", "art"]
+FELDER = ["low", "mid", "high", "u", "v", "vis", "ceil", "art", "t2"]
 EC_PORTAL = "https://data.ecmwf.int/forecasts"
 EC = "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com"
 GFS = "https://noaa-gfs-bdp-pds.s3.amazonaws.com"
-QUELLE = ("ECMWF IFS Open Data © ECMWF, CC BY 4.0 (Wolken, Wind, Niederschlagsart); "
+QUELLE = ("ECMWF IFS Open Data © ECMWF, CC BY 4.0 (Wolken, Wind, Niederschlagsart, Temperatur); "
           "NOAA GFS, CC0 (Sicht, Wolkenuntergrenze); verändert (Auszug, Raster 0,25°)")
 
 
@@ -125,7 +126,7 @@ def ec_schritt(lauf, s):
         e = json.loads(z)
         if e.get("levtype") != "sfc":
             continue
-        name = {"lcc": "low", "mcc": "mid", "hcc": "high", "10u": "u", "10v": "v", "ptype": "ptype", "tprate": "rate"}.get(e.get("param"))
+        name = {"lcc": "low", "mcc": "mid", "hcc": "high", "10u": "u", "10v": "v", "ptype": "ptype", "tprate": "rate", "2t": "t2"}.get(e.get("param"))
         if name and name not in ber:
             ber[name] = (e["_offset"], e["_offset"] + e["_length"] - 1)
     F = {}
@@ -200,6 +201,9 @@ def kodieren(E, G, sfc):
     art |= np.isin(p, [5, 6, 7, 8]).astype(np.uint8) * 2      # Schnee, nasser Schnee, Mischung, Eiskörner
     art |= np.isin(p, [3, 12]).astype(np.uint8) * 4           # gefrierender Regen / Niesel
     out["art"] = art
+    # Temperatur in 2 m Höhe: ECMWF liefert Kelvin. Gespeichert als ganze °C + 100 (also −100 … +150 °C), 255 = fehlt.
+    t = E.get("t2", leer) - 273.15
+    out["t2"] = np.where(np.isnan(t), 255, np.clip(np.rint(t) + 100, 0, 250)).astype(np.uint8)
     return out, int(widerspruch.sum())
 
 
