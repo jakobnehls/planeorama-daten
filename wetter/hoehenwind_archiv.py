@@ -110,8 +110,13 @@ def zeit_holen(t):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    opt = {sys.argv[i]: sys.argv[i + 1] for i in range(1, len(sys.argv) - 1) if sys.argv[i].startswith("--")}
+    args, opt, rest = [], {}, sys.argv[1:]
+    while rest:
+        a = rest.pop(0)
+        if a.startswith("--"):
+            opt[a] = rest.pop(0) if rest else ""
+        else:
+            args.append(a)
     if len(args) != 2:
         sys.exit(__doc__)
     jahr, mon = map(int, args[0].split("-"))
