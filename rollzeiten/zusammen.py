@@ -97,6 +97,42 @@ def main():
         w = [e[feld] for e in liste if e.get(feld) is not None]
         return (statistics.median(w), len(w)) if w else (None, 0)
 
+    # ---------- Ehrliche Prüfung: adsb.lol gegen BTS ----------
+    zeilen = []
+    us = []
+    for icao in sorted(bts["start"]):
+        bs, bn = median_hist(bts["start"][icao]); bl, bln = median_hist(bts["landung"].get(icao, {}))
+        if bn < MIN_BTS_VERGLEICH:
+            continue
+        us.append((icao, bs, bn, bl, bln))
+    haelfte = {icao: "AB"[i % 2] for i, (icao, *_) in enumerate(us)}
+    diffs = defaultdict(list)  # (art, feld, hälfte) → [adsb − BTS]
+    zeilen.append(f"{'ICAO':6} H  {'BTS Start':>9} {'adsb m':>7} {'adsb mb':>7} {'n':>5} | {'BTS Land':>8} {'m120':>6} {'m300':>6} {'m600':>6} {'n':>5}")
+    for icao, bs, bn, bl, bln in us:
+        e = ereig_v.get(icao)
+        if not e:
+            continue
+        sp = {f: adsb_median(e["S"], f) for f in VARIANTEN["S"]}
+        lp = {f: adsb_median(e["L"], f) for f in VARIANTEN["L"]}
+        if sp["m"][1] < MIN_FLUGHAFEN and lp["m"][1] < MIN_FLUGHAFEN:
+            continue
+        h = haelfte[icao]
+        for f, (v, n) in sp.items():
+            if n >= MIN_FLUGHAFEN:
+                diffs[("S", f, h)].append(v - bs)
+        for f, (v, n) in lp.items():
+            if n >= MIN_FLUGHAFEN and bl is not None:
+                diffs[("L", f, h)].append(v - bl)
+        fmt = lambda x: f"{x:6.1f}" if x is not None else "     –"
+        zeilen.append(f"{icao:6} {h}  {bs:9.1f} {fmt(sp['m'][0]):>7} {fmt(sp['mb'][0]):>7} {sp['m'][1]:5d} | "
+                      f"{fmt(bl):>8} {fmt(lp['m'][0])} {fmt(lp['m300'][0])} {fmt(lp['m600'][0])} {lp['m'][1]:5d}")
+
+    # Korrektur für adsb.lol-Flughäfen: systematische Abweichung nur aus Hälfte A gelernt (Hälfte B bleibt Prüfung)
+    def med_a(art, feld):
+        d = diffs.get((art, feld, "A"), [])
+        return -statistics.median(d) if len(d) >= 10 else 0.0
+    KORR = {"S": round(med_a("S", START_FELD), 1), "L": round(med_a("L", LANDUNG_FELD), 1)}
+
     # ---------- Zusammenführen ----------
     fl = {}
     for icao in sorted(set(bts["start"]) | set(ereig)):
@@ -116,10 +152,10 @@ def main():
             verschub_s = (bs - as_) if as_ is not None and an >= MIN_FLUGHAFEN else None
             verschub_l = (bl - al) if bl is not None and al is not None and aln >= MIN_FLUGHAFEN else None
         elif an >= MIN_FLUGHAFEN:
-            eintrag = {"start": r1(as_), "n": an, "quelle": "adsb.lol"}
+            eintrag = {"start": r1(as_ + KORR["S"]), "n": an, "quelle": "adsb.lol"}
             if aln >= MIN_FLUGHAFEN:
-                eintrag.update(landung=r1(al), n_landung=aln)
-            verschub_s = verschub_l = 0.0
+                eintrag.update(landung=r1(al + KORR["L"]), n_landung=aln)
+            verschub_s, verschub_l = KORR["S"], KORR["L"]
         if not eintrag:
             continue
         # Bahnen (immer aus adsb.lol); an BTS-Flughäfen auf BTS-Niveau verschoben (gleicher Abstand zum Gesamtmedian)
@@ -152,42 +188,14 @@ def main():
                   "n / n_landung: Anzahl Flüge, quelle: BTS oder adsb.lol, bahnen / bahnen_landung: { Bahn: Minuten } (adsb.lol, "
                   "an BTS-Flughäfen auf BTS-Niveau verschoben), plan_bis_abheben: nur BTS, Minuten Planabflug → Abheben (Median, inkl. Verspätung) }",
         "messung_adsb": {"start": START_FELD, "landung": LANDUNG_FELD},
+        "korrektur_adsb_min": {"start": KORR["S"], "landung": KORR["L"],
+                               "erklaerung": "zu adsb.lol-Werten addiert (systematische Abweichung gegen BTS, gelernt an Hälfte A der US-Flughäfen)"},
         "flughaefen": fl,
     }
     json.dump(ergebnis, open(os.path.join(aus, "rollzeiten.json"), "w"), ensure_ascii=False, indent=1)
 
-    # ---------- Ehrliche Prüfung: adsb.lol gegen BTS ----------
-    zeilen = []
-    us = []
-    for icao in sorted(bts["start"]):
-        bs, bn = median_hist(bts["start"][icao]); bl, bln = median_hist(bts["landung"].get(icao, {}))
-        if bn < MIN_BTS_VERGLEICH:
-            continue
-        us.append((icao, bs, bn, bl, bln))
-    haelfte = {icao: "AB"[i % 2] for i, (icao, *_) in enumerate(us)}
-    diffs = defaultdict(list)  # (art, feld, hälfte) → [adsb − BTS]
-    zeilen.append(f"{'ICAO':6} H  {'BTS Start':>9} {'adsb m':>7} {'adsb mb':>7} {'n':>5} | {'BTS Land':>8} {'m120':>6} {'m300':>6} {'m600':>6} {'n':>5}")
-    for icao, bs, bn, bl, bln in us:
-        e = ereig_v.get(icao)
-        if not e:
-            continue
-        sp = {f: adsb_median(e["S"], f) for f in VARIANTEN["S"]}
-        lp = {f: adsb_median(e["L"], f) for f in VARIANTEN["L"]}
-        if sp["m"][1] < MIN_FLUGHAFEN and lp["m"][1] < MIN_FLUGHAFEN:
-            continue
-        h = haelfte[icao]
-        for f, (v, n) in sp.items():
-            if n >= MIN_FLUGHAFEN:
-                diffs[("S", f, h)].append(v - bs)
-        for f, (v, n) in lp.items():
-            if n >= MIN_FLUGHAFEN and bl is not None:
-                diffs[("L", f, h)].append(v - bl)
-        fmt = lambda x: f"{x:6.1f}" if x is not None else "     –"
-        zeilen.append(f"{icao:6} {h}  {bs:9.1f} {fmt(sp['m'][0]):>7} {fmt(sp['mb'][0]):>7} {sp['m'][1]:5d} | "
-                      f"{fmt(bl):>8} {fmt(lp['m'][0])} {fmt(lp['m300'][0])} {fmt(lp['m600'][0])} {lp['m'][1]:5d}")
-
-    def zusammenfassung(art, f, h):
-        d = diffs.get((art, f, h), [])
+    def zusammenfassung(art, f, h, korr=0.0):
+        d = [x + korr for x in diffs.get((art, f, h), [])]
         if not d:
             return f"{art} {f:5} Hälfte {h}: keine Flughäfen"
         mae = statistics.median([abs(x) for x in d])
@@ -207,9 +215,15 @@ def main():
         "",
         f"Gewählt (nur mit Hälfte A eingestellt): Start = {START_FELD}, Landung = {LANDUNG_FELD}",
         "",
+        f"Korrektur (nur aus Hälfte A gelernt, zu adsb.lol addiert): Start {KORR['S']:+.1f} Min., Landung {KORR['L']:+.1f} Min.",
+        "",
         "== ERGEBNIS (Hälfte B, nicht zum Einstellen benutzt) ==",
+        "ohne Korrektur:",
         zusammenfassung("S", START_FELD, "B"),
         zusammenfassung("L", LANDUNG_FELD, "B"),
+        "mit Korrektur (so steht es in rollzeiten.json):",
+        zusammenfassung("S", START_FELD, "B", KORR["S"]),
+        zusammenfassung("L", LANDUNG_FELD, "B", KORR["L"]),
         "",
         "== Alle Varianten ==",
     ]
@@ -223,7 +237,7 @@ def main():
              f"adsb.lol {sum(1 for v in fl.values() if v['quelle'] == 'adsb.lol')}; mit Landung {sum(1 for v in fl.values() if 'landung' in v)}; "
              f"mit Startbahnen {sum(1 for v in fl.values() if 'bahnen' in v)}", "", "== Je Flughafen (Minuten, Median) =="]
     open(os.path.join(aus, "vergleich.txt"), "w").write("\n".join(kopf + zeilen) + "\n")
-    print("\n".join(kopf[:16]))
+    print("\n".join(kopf[:22]))
 
 
 if __name__ == "__main__":
