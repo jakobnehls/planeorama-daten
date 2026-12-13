@@ -18,8 +18,8 @@ MIN_FLUGHAFEN = 15
 MIN_BAHN = 10
 MIN_BTS_VERGLEICH = 300
 # Gewählte Messvarianten (Auswahl auf Hälfte A, siehe vergleich.txt)
-START_FELD = os.environ.get("START_FELD", "mb")
-LANDUNG_FELD = os.environ.get("LANDUNG_FELD", "m")
+START_FELD = os.environ.get("START_FELD", "md")
+LANDUNG_FELD = os.environ.get("LANDUNG_FELD", "md")
 VARIANTEN = {"S": ["m", "mb", "mc", "md"], "L": ["m", "m300", "m600", "mc", "md"]}
 
 
