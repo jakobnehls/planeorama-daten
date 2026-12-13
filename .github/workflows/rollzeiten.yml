@@ -127,6 +127,13 @@ jobs:
           gh release download rollzeiten-roh -D roh -R "$GITHUB_REPOSITORY"
           ls roh
           python3 rollzeiten/zusammen.py roh oa/airports.csv "$(date -u +%F)" aus
+          # Schätzmodell für Flughäfen ohne Messung (Wikidata CC0 + OurAirports); fällt Wikidata aus, bleibt es bei den Messwerten
+          curl -sfL --retry 3 -o oa/runways.csv https://davidmegginson.github.io/ourairports-data/runways.csv
+          if python3 rollzeiten/wikidata_passagiere.py oa/passagiere.json; then
+            python3 rollzeiten/schaetzmodell.py aus/rollzeiten.json oa/airports.csv oa/runways.csv oa/passagiere.json aus/vergleich.txt
+          else
+            echo "::warning::Wikidata nicht erreichbar – ohne Schätzmodell"
+          fi
           cat aus/vergleich.txt
       - name: Release „rollzeiten“
         run: |
