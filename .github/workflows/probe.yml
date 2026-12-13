@@ -1,24 +1,18 @@
-name: probe-rollzeiten
+name: probe-rollzeiten2
 on: push
 jobs:
-  bts:
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          set +e
-          for m in 2026_9 2026_10; do
-            U="https://transtats.bts.gov/PREZIP/On_Time_Reporting_Carrier_On_Time_Performance_1987_present_$m.zip"
-            echo "$m -> $(curl -s -o /dev/null -w '%{http_code} %{size_download}' -I "$U")"
-          done
-          curl -sSL --retry 3 -o b.zip "https://transtats.bts.gov/PREZIP/On_Time_Reporting_Carrier_On_Time_Performance_1987_present_2026_9.zip"; ls -la b.zip; unzip -l b.zip
-          unzip -p b.zip '*.csv' | head -2
-          unzip -p b.zip '*.csv' | wc -l
-  adsb:
+  probe:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: |
-          T=v2026.12.10-planes-readsb-prod-0; R=https://github.com/adsblol/globe_history_2026/releases/download/$T
-          time curl -sfL -o aa $R/$T.tar.aa; time curl -sfL -o ab $R/$T.tar.ab; ls -la aa ab
-          cat aa ab | python3 p/boden.py
+          mkdir -p oa roh aus
+          curl -sfL -o oa/airports.csv https://davidmegginson.github.io/ourairports-data/airports.csv
+          curl -sfL -o oa/runways.csv https://davidmegginson.github.io/ourairports-data/runways.csv
+          (time python3 rollzeiten/bts_rollen.py 2026 9 --ziel roh) 2>&1 | tail -4 &
+          time python3 rollzeiten/adsb_rollen.py 2026-12-10 --oa oa --ziel roh --max 80000
+          wait
+          python3 rollzeiten/zusammen.py roh oa/airports.csv 2026-12-13 aus
+          sed -n 1,80p aus/vergleich.txt
+          python3 -c "import json;d=json.load(open('aus/rollzeiten.json'));f=d['flughaefen'];print(len(f));[print(k,f[k]) for k in ['KATL','KJFK','KORD','EDDF','EGLL','LFPG','EDDM','EHAM'] if k in f]"
