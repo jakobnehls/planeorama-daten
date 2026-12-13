@@ -5,15 +5,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
+          set +e
           B=https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com
-          ls() { curl -s "$B/?list-type=2&delimiter=/&prefix=$1" | grep -o '<Prefix>[^<]*</Prefix>\|<Key>[^<]*</Key>' | head -${2:-40}; }
-          echo "== 20261101/"; ls 20261101/
-          echo "== 20261101/06z/"; ls 20261101/06z/
-          echo "== 20261101/06z/ifs/"; ls 20261101/06z/ifs/
-          echo "== 20261101/06z/ifs/0p25/"; ls 20261101/06z/ifs/0p25/
-          echo "== 20261101/06z/ifs/0p25/scda/ (0h)"; curl -s "$B/?list-type=2&prefix=20261101/06z/ifs/0p25/scda/20261101060000-0h" | grep -o '<Key>[^<]*</Key>'
-          echo "== 20261101/00z/ifs/0p25/oper/ (0h)"; curl -s "$B/?list-type=2&prefix=20261101/00z/ifs/0p25/oper/20261101000000-0h" | grep -o '<Key>[^<]*</Key>'
-          echo "== 20261101/00z/ifs/0p25/"; ls 20261101/00z/ifs/0p25/
-          for u in 20261101/00z/ifs/0p25/oper/20261101000000-0h-oper-fc.index 20261205/00z/ifs/0p25/oper/20261205000000-0h-oper-fc.index 20261101/06z/ifs/0p25/scda/20261101060000-0h-scda-fc.index; do
+          for p in 20261101/00z/ifs/0p25/oper/20261101000000-0h 20261101/06z/ifs/0p25/oper/20261101060000-0h 20261205/00z/ifs/0p25/oper/20261205000000-0h 20261101/12z/ifs/0p25/oper/20261101120000-0h; do
+            echo "== $p"; curl -s "$B/?list-type=2&prefix=$p" | grep -o '<Key>[^<]*</Key>\|<Size>[^<]*</Size>'; done
+          for u in 20261101/00z/ifs/0p25/oper/20261101000000-0h-oper-fc.index 20261101/06z/ifs/0p25/oper/20261101060000-0h-oper-fc.index 20261205/00z/ifs/0p25/oper/20261205000000-0h-oper-fc.index; do
             echo "$u -> $(curl -s -o /dev/null -w '%{http_code} %{size_download}' $B/$u)"; done
-          echo "== oldest days"; ls "" 400 | head -3; ls "" 400 | grep 2026 | head -3
+          curl -s $B/20261101/06z/ifs/0p25/oper/20261101060000-0h-oper-fc.index | grep '"250"' | grep '"u"\|"v"'
+          echo "== first day prefixes"; curl -s "$B/?list-type=2&delimiter=/" | grep -o '<Prefix>[^<]*</Prefix>' | head -3
+          echo "== 20260901/00z/ifs/0p25/oper 0h"; curl -s "$B/?list-type=2&prefix=20260901/00z/ifs/0p25/oper/20260901000000-0h" | grep -o '<Key>[^<]*</Key>'
