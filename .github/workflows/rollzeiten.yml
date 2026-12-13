@@ -14,6 +14,10 @@ on:
         description: "Alle Zwischenergebnisse neu berechnen (nach Änderung der Messregeln)"
         type: boolean
         default: false
+      neu_bis:
+        description: "Nur adsb.lol-Tage bis zu diesem Datum neu berechnen (JJJJ-MM-TT, leer = keine)"
+        type: string
+        default: ""
 permissions:
   contents: write # für die Releases
 concurrency:
@@ -35,7 +39,12 @@ jobs:
             gh release create rollzeiten-roh -R "$GITHUB_REPOSITORY" --title "Rollzeiten – Zwischenergebnisse" \
               --notes "Je Tag (adsb.lol, ODbL 1.0) bzw. Monat (BTS, gemeinfrei) eine Datei mit Rollzeit-Ereignissen/Häufigkeiten. Erzeugt von rollzeiten.yml." || true
           gh release view rollzeiten-roh -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > vorhanden.txt || true
-          if [ "${{ inputs.neu }}" = "true" ]; then : > vorhanden.txt; fi
+          # „neu“ betrifft nur adsb.lol (BTS-Regeln ändern sich nicht)
+          if [ "${{ inputs.neu }}" = "true" ]; then grep -v '^adsb_rollen_' vorhanden.txt > v2.txt; mv v2.txt vorhanden.txt; fi
+          NEU_BIS="${{ inputs.neu_bis }}"
+          if [ -n "$NEU_BIS" ]; then
+            awk -v b="adsb_rollen_${NEU_BIS}.json.gz" '!/^adsb_rollen_/ || $0 > b' vorhanden.txt > v2.txt; mv v2.txt vorhanden.txt
+          fi
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import datetime, json, subprocess
           heute = datetime.date.today(); vorh = set(open("vorhanden.txt").read().split())
