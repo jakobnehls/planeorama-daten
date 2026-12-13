@@ -1,0 +1,127 @@
+# Rollzeiten je Flughafen (Minuten Off-Block → Abheben und Aufsetzen → Parkposition) für den Routen-Chat.
+#   USA:   BTS Reporting Carrier On-Time Performance (gemeinfrei), letzte 3 verfügbare Monate
+#   Rest:  adsb.lol-Tagesarchive (ODbL), 4 Stichprobentage je Monat (3./10./17./24.), letzte 90 Tage
+# Zwischenergebnisse: Release „rollzeiten-roh“ (je Tag/Monat eine kleine Datei, wird nur einmal berechnet).
+# Ergebnis: Release „rollzeiten“ mit rollzeiten.json (ODbL) und vergleich.txt (ehrliche Prüfung adsb.lol gegen BTS).
+# Kosten: keine (öffentliches Repo). Monatlich ca. 4 neue Tage à ~15 Min. + 1 BTS-Monat à ~2 Min.
+name: Rollzeiten (BTS + adsb.lol)
+on:
+  schedule:
+    - cron: "23 4 6 * *" # am 6. jedes Monats ca. 5:23 Uhr deutscher Zeit
+  workflow_dispatch:
+permissions:
+  contents: write # für die Releases
+concurrency:
+  group: rollzeiten
+  cancel-in-progress: false
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tage: ${{ steps.p.outputs.tage }}
+      monate: ${{ steps.p.outputs.monate }}
+    steps:
+      - id: p
+        run: |
+          gh release view rollzeiten-roh -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create rollzeiten-roh -R "$GITHUB_REPOSITORY" --title "Rollzeiten – Zwischenergebnisse" \
+              --notes "Je Tag (adsb.lol, ODbL 1.0) bzw. Monat (BTS, gemeinfrei) eine Datei mit Rollzeit-Ereignissen/Häufigkeiten. Erzeugt von rollzeiten.yml." || true
+          gh release view rollzeiten-roh -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > vorhanden.txt || true
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import datetime, json, subprocess
+          heute = datetime.date.today(); vorh = set(open("vorhanden.txt").read().split())
+          tage = []
+          for d in range(90, 1, -1):
+              t = heute - datetime.timedelta(days=d)
+              if t.day in (3, 10, 17, 24) and f"adsb_rollen_{t}.json.gz" not in vorh:
+                  tage.append(str(t))
+          monate = []; gefunden = 0
+          j, m = heute.year, heute.month
+          for _ in range(8):  # rückwärts bis 3 verfügbare Monate gefunden
+              m -= 1
+              if m == 0: j, m = j - 1, 12
+              name = f"bts_rollen_{j}_{m:02d}.json.gz"
+              if name in vorh:
+                  gefunden += 1
+              else:
+                  url = f"https://transtats.bts.gov/PREZIP/On_Time_Reporting_Carrier_On_Time_Performance_1987_present_{j}_{m}.zip"
+                  code = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-I", url], capture_output=True, text=True).stdout
+                  if code == "200":
+                      monate.append(f"{j} {m}"); gefunden += 1
+              if gefunden >= 3: break
+          print("tage=" + json.dumps(tage)); print("monate=" + json.dumps(monate))
+          import sys; print("Tage:", tage, "Monate:", monate, file=sys.stderr)
+          PY
+
+  adsb:
+    needs: plan
+    if: needs.plan.outputs.tage != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        tag: ${{ fromJson(needs.plan.outputs.tage) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: rollzeiten
+      - name: OurAirports (gemeinfrei)
+        run: |
+          mkdir -p oa aus
+          curl -sfL --retry 3 -o oa/airports.csv https://davidmegginson.github.io/ourairports-data/airports.csv
+          curl -sfL --retry 3 -o oa/runways.csv https://davidmegginson.github.io/ourairports-data/runways.csv
+      - name: Auswerten (prod, sonst staging)
+        env:
+          TAG: ${{ matrix.tag }}
+        run: |
+          if ! python3 rollzeiten/adsb_rollen.py "$TAG" --oa oa --ziel aus; then
+            echo "prod-Archiv nicht lesbar, versuche staging"; rm -rf aus/roh_*
+            python3 rollzeiten/adsb_rollen.py "$TAG" --oa oa --ziel aus --quelle staging
+          fi
+          gh release upload rollzeiten-roh "aus/adsb_rollen_$TAG.json.gz" --clobber -R "$GITHUB_REPOSITORY"
+
+  bts:
+    needs: plan
+    if: needs.plan.outputs.monate != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        monat: ${{ fromJson(needs.plan.outputs.monate) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: rollzeiten
+      - run: |
+          python3 rollzeiten/bts_rollen.py ${{ matrix.monat }} --ziel aus
+          gh release upload rollzeiten-roh aus/bts_rollen_*.json.gz --clobber -R "$GITHUB_REPOSITORY"
+
+  zusammen:
+    needs: [plan, adsb, bts]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: rollzeiten
+      - name: Zusammenführen und prüfen
+        run: |
+          mkdir -p roh oa aus
+          curl -sfL --retry 3 -o oa/airports.csv https://davidmegginson.github.io/ourairports-data/airports.csv
+          gh release download rollzeiten-roh -D roh -R "$GITHUB_REPOSITORY"
+          ls roh
+          python3 rollzeiten/zusammen.py roh oa/airports.csv "$(date -u +%F)" aus
+          cat aus/vergleich.txt
+      - name: Release „rollzeiten“
+        run: |
+          gh release view rollzeiten -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create rollzeiten -R "$GITHUB_REPOSITORY" --title "Rollzeiten je Flughafen" \
+              --notes "rollzeiten.json: Rollzeiten je Flughafen (Median, Minuten). USA aus BTS (gemeinfrei), übrige und Bahnwerte aus adsb.lol – Datenbank unter ODbL 1.0 (https://opendatacommons.org/licenses/odbl/1-0/). vergleich.txt: Prüfung adsb.lol gegen BTS. Monatlich neu (rollzeiten.yml)."
+          gh release upload rollzeiten aus/rollzeiten.json aus/vergleich.txt --clobber -R "$GITHUB_REPOSITORY"
