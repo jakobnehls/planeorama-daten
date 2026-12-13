@@ -29,7 +29,11 @@ LANDUNG_STEHEN_S = (120, 300, 600)  # Varianten für „Parkposition erreicht“
 LUECKE_GATE_S = 1200    # s: Funkloch am Gate darf so lang sein, wenn das Flugzeug davor/danach am Gate steht (Variante c)
 ROLL_MS = 8.0           # m/s: übliches Rolltempo (~15 kn), um ein Funkloch zu überbrücken
 PUSH_S = 120            # s: Zurückschieben + Triebwerkstart, wenn im Funkloch passiert
-PUSHBACK_MAX_S = 600    # s: länger als 10 Min. „Zurückschieben + Triebwerkstart“ ist unplausibel → nur Variante a
+PUSHBACK_MAX_S = 600
+STEIG_FTMIN = 2500      # ft/min: Steigen nach dem Start (Abheben aus erstem Luftpunkt zurückrechnen, Variante d)
+SINK_FTMIN = 750        # ft/min: Sinken im Endanflug (3°-Gleitweg), Aufsetzen aus letztem Luftpunkt (Variante d)
+LUFT_MAX_FT = 3000      # ft über Platz: höher gilt der Luftpunkt nicht mehr als „gerade gestartet/kurz vor Landung“
+GATE_FLUGHAFEN_M = 3000 # m: Bodenpunkte (Gate) dürfen so weit von einer Bahn entfernt sein    # s: länger als 10 Min. „Zurückschieben + Triebwerkstart“ ist unplausibel → nur Variante a
 
 
 def dist_m(a, b):
@@ -175,7 +179,7 @@ def werte_aus(tr, t0, raster, out, stat):
             cs = rufzeichen_bei(rz, t0 + b[0])
             if not cs or not LINIE.match(cs):
                 stat["s_kein_linienflug"] += 1; continue
-            f = flughafen_an(raster, a[1:3])
+            f = flughafen_an(raster, a[1:3], GATE_FLUGHAFEN_M)
             if not f:
                 stat["s_kein_flughafen"] += 1; continue
             t_ab = b[0]; geschaetzt = 0
@@ -184,6 +188,18 @@ def werte_aus(tr, t0, raster, out, stat):
                 # mit ~2,5 kn/s auf ~150 kn (höchstens ~50 s später)
                 if (gs(a) or 0) >= 30 and bahn_abstand(f, a[1:3]) <= 60 and b[0] - a[0] <= 600:
                     t_ab = a[0] + max(0.0, 150 - gs(a)) / 2.5; geschaetzt = 1; stat["s_abheben_geschaetzt"] += 1
+                elif (gs(a) or 0) <= STEHEN_KN and bahn_abstand(f, a[1:3]) > BAHN_ABSTAND_M and b[0] - a[0] <= 3600 \
+                        and -500 <= b[3] - (f["hoehe"] or 0) <= LUFT_MAX_FT and dist_m(a[1:3], b[1:3]) <= 25000:
+                    # Variante d: am Gate gesehen, Rollen unsichtbar, kurz nach dem Start wieder gesehen
+                    t_ab = b[0] - max(0, b[3] - (f["hoehe"] or 0)) / STEIG_FTMIN * 60
+                    md = (t_ab - a[0]) / 60
+                    if 2 <= md <= 60:
+                        out.append({"a": "S", "f": f["code"], "b": None, "m": None, "mb": None, "mc": None, "md": round(md, 2),
+                                    "g": 2, "t": int(t0 + t_ab)})
+                        stat["s_ok_gate_luft"] += 1
+                    else:
+                        stat["s_unplausibel"] += 1
+                    continue
                 else:
                     stat["s_luecke_abheben"] += 1; continue
             j = i - 1
@@ -203,7 +219,7 @@ def werte_aus(tr, t0, raster, out, stat):
                 if beginn_c is not None and 1 <= (t_ab - beginn_c) / 60 <= 90:
                     schnell = [p for p in kette if (gs(p) or 0) >= 40 and t_ab - p[0] <= 120] + ([b] if not geschaetzt else [])
                     out.append({"a": "S", "f": f["code"], "b": welche_bahn(f, schnell, True), "m": None, "mb": None,
-                                "mc": round((t_ab - beginn_c) / 60, 2), "g": geschaetzt, "t": int(t0 + t_ab)})
+                                "mc": round((t_ab - beginn_c) / 60, 2), "md": None, "g": geschaetzt, "t": int(t0 + t_ab)})
                     stat["s_ok_funkloch"] += 1; continue
                 stat["s_kein_stand"] += 1; continue
             p0, p1 = gute[-1]
@@ -232,16 +248,31 @@ def werte_aus(tr, t0, raster, out, stat):
             mb_ = None if min_b is None else round(min_b, 2)
             # m/mb nur mit gesehenem Abheben (wie bisher), mc auch mit geschätztem Abheben
             out.append({"a": "S", "f": f["code"], "b": bahn, "m": None if geschaetzt else round(min_a, 2),
-                        "mb": None if geschaetzt else mb_, "mc": mb_,
+                        "mb": None if geschaetzt else mb_, "mc": mb_, "md": mb_,
                         "g": geschaetzt, "t": int(t0 + t_ab)})
             stat["s_ok"] += 1
         # ---------- Landung: Luft → Boden ----------
         elif isinstance(a[3], (int, float)) and b_boden:
             stat["aufsetzen"] += 1
-            f = flughafen_an(raster, b[1:3])
+            f = flughafen_an(raster, b[1:3], GATE_FLUGHAFEN_M)
             if not f:
                 stat["l_kein_flughafen"] += 1; continue
             ueber = a[3] - (f["hoehe"] or 0)   # Höhe über dem Flughafen (barometrisch, grob)
+            if b[0] - a[0] > LUECKE_ABHEBEN and (gs(b) or 0) <= STEHEN_KN and bahn_abstand(f, b[1:3]) > BAHN_ABSTAND_M \
+                    and b[0] - a[0] <= 3600 and -500 <= ueber <= LUFT_MAX_FT and dist_m(a[1:3], b[1:3]) <= 25000:
+                # Variante d: kurz vor der Landung gesehen, Rollen unsichtbar, dann stehend am Gate gesehen
+                cs = rufzeichen_bei(rz, t0 + a[0])
+                if not cs or not LINIE.match(cs):
+                    stat["l_kein_linienflug"] += 1; continue
+                t_auf = a[0] + max(0, ueber) / SINK_FTMIN * 60
+                md = (b[0] - t_auf) / 60
+                if 1 <= md <= 60:
+                    out.append({"a": "L", "f": f["code"], "b": None, "m": None, "m300": None, "m600": None, "mc": None,
+                                "md": round(md, 2), "t": int(t0 + t_auf), "g": 2})
+                    stat["l_ok_gate_luft"] += 1
+                else:
+                    stat["l_unplausibel"] += 1
+                continue
             if ueber >= 1500 or b[0] - a[0] > LUECKE_ABHEBEN:
                 stat["l_luecke_aufsetzen"] += 1; continue
             t_auf = b[0]
@@ -273,7 +304,7 @@ def werte_aus(tr, t0, raster, out, stat):
                     if 0.5 <= mc <= 60:
                         schnell = [b] + [p for p in kette[1:] if (gs(p) or 0) >= 40 and p[0] - b[0] <= 90]
                         out.append({"a": "L", "f": f["code"], "b": welche_bahn(f, schnell, False), "m": None, "m300": None, "m600": None,
-                                    "mc": round(mc, 2), "t": int(t0 + t_auf), "g": int(t_auf != b[0])})
+                                    "mc": round(mc, 2), "md": None, "t": int(t0 + t_auf), "g": int(t_auf != b[0])})
                         stat["l_ok_funkloch"] += 1; continue
                 stat["l_kein_stand"] += 1; continue
             if not (0.5 <= werte[STEHEN_MIN_S] <= 60):
@@ -281,7 +312,7 @@ def werte_aus(tr, t0, raster, out, stat):
             schnell = [b] + [p for p in kette[1:] if (gs(p) or 0) >= 40 and p[0] - b[0] <= 90]
             bahn = welche_bahn(f, schnell, False)
             out.append({"a": "L", "f": f["code"], "b": bahn, "m": werte[STEHEN_MIN_S],
-                        "m300": werte.get(300), "m600": werte.get(600), "mc": werte[STEHEN_MIN_S], "t": int(t0 + t_auf), "g": int(t_auf != b[0])})
+                        "m300": werte.get(300), "m600": werte.get(600), "mc": werte[STEHEN_MIN_S], "md": werte[STEHEN_MIN_S], "t": int(t0 + t_auf), "g": int(t_auf != b[0])})
             stat["l_ok"] += 1
 
 
