@@ -1,0 +1,68 @@
+# Typisches Wetter (Klima-Bewölkung) aus ERA5 für Flüge ohne Vorhersage. Einmalig (auf Knopfdruck).
+# Quelle: ERA5 © ECMWF, Copernicus Climate Change Service, über Google Cloud (ARCO-ERA5), CC BY 4.0, verändert.
+# Schritt „rechnen“: 12 Läufe (je Monat, ~17 GB Abruf), Zusammenfügen, Release „klima-era5“, dann KV Teil 1 (144 Kacheln).
+# Schritt „hochladen2“ (am Folgetag, wegen 1.000 KV-Schreibzugriffen/Tag): KV Teil 2 (144 Kacheln) + klima:meta.
+# Kosten: keine (öffentliches Repo, öffentlicher Google-Datensatz).
+name: Typisches Wetter (ERA5)
+on:
+  workflow_dispatch:
+    inputs:
+      schritt:
+        description: "rechnen | hochladen1 | hochladen2"
+        required: true
+        default: rechnen
+permissions:
+  contents: write
+concurrency:
+  group: klima-era5
+  cancel-in-progress: false
+env:
+  GH_TOKEN: ${{ github.token }}
+  KV_NAMESPACE: a524a7086b6d4272b8a4a275088b4222
+jobs:
+  monat:
+    if: inputs.schritt == 'rechnen'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        monat: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: wetter
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q "xarray>=2025.1" "zarr>=3" gcsfs numpy
+      - run: python3 wetter/klima_era5.py monat ${{ matrix.monat }} --ziel aus --threads 16
+      - run: |
+          gh release view klima-era5 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create klima-era5 -R "$GITHUB_REPOSITORY" --title "Typisches Wetter (ERA5, 1°)" --notes "Klima-Bewölkung je 1°-Zelle, Monat und Uhrzeit (UTC 0, 3 … 21). Format: siehe wetter/klima_era5.py. Typisches Wetter berechnet aus ERA5 (Hersbach et al. 2020, doi:10.1002/qj.3803), © ECMWF, Copernicus Climate Change Service, abgerufen über Google Cloud (ARCO-ERA5), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), verändert (Mittelwerte und Häufigkeiten 2016–2025)." || true
+          gh release upload klima-era5 aus/klima_*.npz --clobber -R "$GITHUB_REPOSITORY"
+
+  kv:
+    needs: monat
+    if: always() && (inputs.schritt != 'rechnen' || needs.monat.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: wetter
+      - run: pip install -q numpy
+      - name: Kacheln bauen
+        run: |
+          mkdir -p roh aus
+          gh release download klima-era5 -p "klima_??.npz" -D roh -R "$GITHUB_REPOSITORY"
+          python3 wetter/klima_era5.py kacheln roh --ziel aus
+          gh release upload klima-era5 aus/klima_era5_1grad.npz --clobber -R "$GITHUB_REPOSITORY"
+      - name: In Cloudflare KV schreiben
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+        run: |
+          case "${{ inputs.schritt }}" in
+            rechnen|hochladen1) python3 wetter/klima_era5.py hochladen aus --teil 1 ;;
+            hochladen2) python3 wetter/klima_era5.py hochladen aus --teil 2 ;;
+          esac

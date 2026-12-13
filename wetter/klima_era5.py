@@ -135,8 +135,14 @@ def monat(a):
     t0 = time.time(); n0 = netz_bytes(); fertig = 0
     def arbeit(t):
         return t[1], lade_zeitpunkt(ds, t[0])
+    def gestaffelt(ex):
+        # in Paketen abrufen, damit nie mehr als 2 × threads Zeitpunkte (je ~21 MB) im Speicher liegen
+        for i in range(0, len(tt), a.threads * 2):
+            yield from ex.map(arbeit, tt[i:i + a.threads * 2])
     with ThreadPoolExecutor(a.threads) as ex:
-        for slot, x in ex.map(arbeit, tt):
+        for slot, x in gestaffelt(ex):
+            if np.isnan(x["tcc"]).mean() > 0.5:
+                print("  Zeitpunkt ohne Daten übersprungen", flush=True); continue
             tm = 1 - (1 - x["lcc"]) * (1 - x["mcc"])
             tcc_b, lcc_b, mcc_b, tm_b = box(x["tcc"]), box(x["lcc"]), box(x["mcc"]), box(tm)
             S["tcc"][slot] += tcc_b; S["lcc"][slot] += lcc_b; S["mcc"][slot] += mcc_b
