@@ -1,5 +1,7 @@
 name: probe-rollzeiten2
-on: push
+on:
+  push:
+    paths: ["rollzeiten/**", ".github/workflows/probe.yml"]
 jobs:
   probe:
     runs-on: ubuntu-latest

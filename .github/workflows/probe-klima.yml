@@ -1,0 +1,14 @@
+name: probe-klima
+on:
+  push:
+    paths: ["wetter/klima_era5.py", ".github/workflows/probe-klima.yml"]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q "xarray>=2025.1" "zarr>=3" gcsfs numpy && pip list 2>/dev/null | grep -iE "^(xarray|zarr|gcsfs|numpy) "
+      - run: nproc; free -g; python3 wetter/klima_era5.py probe
