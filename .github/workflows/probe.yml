@@ -1,7 +1,7 @@
-name: probe-rollzeiten2
+name: probe-diag
 on:
   push:
-    paths: ["rollzeiten/**", ".github/workflows/probe.yml"]
+    paths: ["p/**", ".github/workflows/probe.yml"]
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -9,12 +9,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          mkdir -p oa roh aus
+          mkdir -p oa
           curl -sfL -o oa/airports.csv https://davidmegginson.github.io/ourairports-data/airports.csv
           curl -sfL -o oa/runways.csv https://davidmegginson.github.io/ourairports-data/runways.csv
-          (time python3 rollzeiten/bts_rollen.py 2026 9 --ziel roh) 2>&1 | tail -4 &
-          time python3 rollzeiten/adsb_rollen.py 2026-12-10 --oa oa --ziel roh --max 80000
-          wait
-          python3 rollzeiten/zusammen.py roh oa/airports.csv 2026-12-13 aus
-          sed -n 1,80p aus/vergleich.txt
-          python3 -c "import json;d=json.load(open('aus/rollzeiten.json'));f=d['flughaefen'];print(len(f));[print(k,f[k]) for k in ['KATL','KJFK','KORD','EDDF','EGLL','LFPG','EDDM','EHAM'] if k in f]"
+          T=v2026.12.10-planes-readsb-prod-0; R=https://github.com/adsblol/globe_history_2026/releases/download/$T
+          curl -sfL -o aa $R/$T.tar.aa; curl -sfL -o ab $R/$T.tar.ab
+          cat aa ab | python3 p/diag.py
