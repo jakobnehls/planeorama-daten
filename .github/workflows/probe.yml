@@ -1,0 +1,19 @@
+name: probe-aws
+on: push
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          B=https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com
+          ls() { curl -s "$B/?list-type=2&delimiter=/&prefix=$1" | grep -o '<Prefix>[^<]*</Prefix>\|<Key>[^<]*</Key>' | head -${2:-40}; }
+          echo "== 20261101/"; ls 20261101/
+          echo "== 20261101/06z/"; ls 20261101/06z/
+          echo "== 20261101/06z/ifs/"; ls 20261101/06z/ifs/
+          echo "== 20261101/06z/ifs/0p25/"; ls 20261101/06z/ifs/0p25/
+          echo "== 20261101/06z/ifs/0p25/scda/ (0h)"; curl -s "$B/?list-type=2&prefix=20261101/06z/ifs/0p25/scda/20261101060000-0h" | grep -o '<Key>[^<]*</Key>'
+          echo "== 20261101/00z/ifs/0p25/oper/ (0h)"; curl -s "$B/?list-type=2&prefix=20261101/00z/ifs/0p25/oper/20261101000000-0h" | grep -o '<Key>[^<]*</Key>'
+          echo "== 20261101/00z/ifs/0p25/"; ls 20261101/00z/ifs/0p25/
+          for u in 20261101/00z/ifs/0p25/oper/20261101000000-0h-oper-fc.index 20261205/00z/ifs/0p25/oper/20261205000000-0h-oper-fc.index 20261101/06z/ifs/0p25/scda/20261101060000-0h-scda-fc.index; do
+            echo "$u -> $(curl -s -o /dev/null -w '%{http_code} %{size_download}' $B/$u)"; done
+          echo "== oldest days"; ls "" 400 | head -3; ls "" 400 | grep 2026 | head -3
