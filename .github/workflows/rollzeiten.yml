@@ -131,6 +131,7 @@ jobs:
           sparse-checkout: rollzeiten
       - name: Zusammenführen und prüfen
         run: |
+          pip install -q numpy
           mkdir -p roh oa aus
           curl -sfL --retry 3 -o oa/airports.csv https://davidmegginson.github.io/ourairports-data/airports.csv
           gh release download rollzeiten-roh -D roh -R "$GITHUB_REPOSITORY"
