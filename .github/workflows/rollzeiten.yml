@@ -87,7 +87,10 @@ jobs:
         run: |
           if ! python3 rollzeiten/adsb_rollen.py "$TAG" --oa oa --ziel aus; then
             echo "prod-Archiv nicht lesbar, versuche staging"; rm -rf aus/roh_*
-            python3 rollzeiten/adsb_rollen.py "$TAG" --oa oa --ziel aus --quelle staging
+            if ! python3 rollzeiten/adsb_rollen.py "$TAG" --oa oa --ziel aus --quelle staging; then
+              echo "beide Archive beschädigt: prod bis zur Bruchstelle lesen"; rm -rf aus/roh_*
+              python3 rollzeiten/adsb_rollen.py "$TAG" --oa oa --ziel aus --teilweise
+            fi
           fi
           gh release upload rollzeiten-roh "aus/adsb_rollen_$TAG.json.gz" --clobber -R "$GITHUB_REPOSITORY"
 

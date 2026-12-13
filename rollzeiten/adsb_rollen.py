@@ -257,6 +257,7 @@ def main():
     ap.add_argument("--quelle", default="prod", help="prod oder staging")
     ap.add_argument("--datei", help="statt Download: lokale .tar-Datei oder - für stdin")
     ap.add_argument("--max", type=int, default=0, help="nur so viele Flugzeuge (Test)")
+    ap.add_argument("--teilweise", action="store_true", help="beschädigtes Archiv bis zur Bruchstelle lesen")
     a = ap.parse_args()
     os.makedirs(a.ziel, exist_ok=True)
     raster, nf = lade_oa(a.oa)
@@ -307,8 +308,10 @@ def main():
             if a.max and nflz >= a.max:
                 break
     except (tarfile.ReadError, EOFError, OSError) as e:
-        print(f"FEHLER: Archiv beschädigt ({e})", flush=True)
-        sys.exit(2)
+        print(f"FEHLER: Archiv beschädigt ({e}) nach {nflz} Flugzeugen", flush=True)
+        if not a.teilweise:
+            sys.exit(2)
+        stat["teilweise"] = 1; a.max = a.max or 1  # Rest wie bei einem Testlauf behandeln
     if proc:
         proc.stdout.close(); proc.wait()
         if proc.returncode not in (0, None) and not a.max:
