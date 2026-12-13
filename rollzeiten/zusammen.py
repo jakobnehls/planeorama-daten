@@ -20,7 +20,7 @@ MIN_BTS_VERGLEICH = 300
 # Gewählte Messvarianten (Auswahl auf Hälfte A, siehe vergleich.txt)
 START_FELD = os.environ.get("START_FELD", "mb")
 LANDUNG_FELD = os.environ.get("LANDUNG_FELD", "m")
-VARIANTEN = {"S": ["m", "mb"], "L": ["m", "m300", "m600"]}
+VARIANTEN = {"S": ["m", "mb", "mc"], "L": ["m", "m300", "m600", "mc"]}
 
 
 def median_hist(h):
@@ -107,14 +107,14 @@ def main():
         us.append((icao, bs, bn, bl, bln))
     haelfte = {icao: "AB"[i % 2] for i, (icao, *_) in enumerate(us)}
     diffs = defaultdict(list)  # (art, feld, hälfte) → [adsb − BTS]
-    zeilen.append(f"{'ICAO':6} H  {'BTS Start':>9} {'adsb m':>7} {'adsb mb':>7} {'n':>5} | {'BTS Land':>8} {'m120':>6} {'m300':>6} {'m600':>6} {'n':>5}")
+    zeilen.append(f"{'ICAO':6} H  {'BTS Start':>9} {'adsb m':>7} {'adsb mb':>7} {'adsb mc':>7} {'n':>5} {'n mc':>5} | {'BTS Land':>8} {'m120':>6} {'m300':>6} {'m600':>6} {'mc':>6} {'n':>5} {'n mc':>5}")
     for icao, bs, bn, bl, bln in us:
         e = ereig_v.get(icao)
         if not e:
             continue
         sp = {f: adsb_median(e["S"], f) for f in VARIANTEN["S"]}
         lp = {f: adsb_median(e["L"], f) for f in VARIANTEN["L"]}
-        if sp["m"][1] < MIN_FLUGHAFEN and lp["m"][1] < MIN_FLUGHAFEN:
+        if sp["mc"][1] < MIN_FLUGHAFEN and lp["mc"][1] < MIN_FLUGHAFEN:
             continue
         h = haelfte[icao]
         for f, (v, n) in sp.items():
@@ -124,8 +124,8 @@ def main():
             if n >= MIN_FLUGHAFEN and bl is not None:
                 diffs[("L", f, h)].append(v - bl)
         fmt = lambda x: f"{x:6.1f}" if x is not None else "     –"
-        zeilen.append(f"{icao:6} {h}  {bs:9.1f} {fmt(sp['m'][0]):>7} {fmt(sp['mb'][0]):>7} {sp['m'][1]:5d} | "
-                      f"{fmt(bl):>8} {fmt(lp['m'][0])} {fmt(lp['m300'][0])} {fmt(lp['m600'][0])} {lp['m'][1]:5d}")
+        zeilen.append(f"{icao:6} {h}  {bs:9.1f} {fmt(sp['m'][0]):>7} {fmt(sp['mb'][0]):>7} {fmt(sp['mc'][0]):>7} {sp['m'][1]:5d} {sp['mc'][1]:5d} | "
+                      f"{fmt(bl):>8} {fmt(lp['m'][0])} {fmt(lp['m300'][0])} {fmt(lp['m600'][0])} {fmt(lp['mc'][0])} {lp['m'][1]:5d} {lp['mc'][1]:5d}")
 
     # Korrektur für adsb.lol-Flughäfen: systematische Abweichung nur aus Hälfte A gelernt (Hälfte B bleibt Prüfung)
     def med_a(art, feld):
@@ -211,7 +211,10 @@ def main():
         "",
         "Varianten Start:  m  = Ende der letzten Standphase (z. B. Triebwerkstart) → Abheben",
         "                  mb = wie m, aber inkl. Zurückschieben vom Gate (näher an BTS „Off-Block“)",
+        "                  mc = wie mb, zusätzlich mit überbrücktem Funkloch am Gate (Rolltempo 8 m/s + 2 Min.) und",
+        "                       geschätztem Abheben, wenn der Empfang im Startlauf abreißt",
         "Varianten Landung: m / m300 / m600 = Aufsetzen → erste Standphase ≥ 120 / 300 / 600 s abseits der Bahn",
+        "                  mc = wie m, zusätzlich mit überbrücktem Funkloch auf dem Weg zur Parkposition",
         "",
         f"Gewählt (nur mit Hälfte A eingestellt): Start = {START_FELD}, Landung = {LANDUNG_FELD}",
         "",

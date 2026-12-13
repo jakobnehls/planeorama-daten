@@ -26,6 +26,9 @@ STEHEN_MIN_S = 120      # s: Mindestdauer einer Standphase
 BAHN_ABSTAND_M = 250    # m: Standphasen näher an einer Bahnmittellinie zählen nicht (Rollhalt)
 PUSHBACK_M = 200        # m: frühere Standphase so nah dran = Gate vor dem Zurückschieben
 LANDUNG_STEHEN_S = (120, 300, 600)  # Varianten für „Parkposition erreicht“ (Prüfung gegen BTS)
+LUECKE_GATE_S = 1200    # s: Funkloch am Gate darf so lang sein, wenn das Flugzeug davor/danach am Gate steht (Variante c)
+ROLL_MS = 8.0           # m/s: übliches Rolltempo (~15 kn), um ein Funkloch zu überbrücken
+PUSH_S = 120            # s: Zurückschieben + Triebwerkstart, wenn im Funkloch passiert
 PUSHBACK_MAX_S = 600    # s: länger als 10 Min. „Zurückschieben + Triebwerkstart“ ist unplausibel → nur Variante a
 
 
@@ -169,22 +172,39 @@ def werte_aus(tr, t0, raster, out, stat):
         # ---------- Start: Boden → Luft ----------
         if ab_boden and isinstance(b[3], (int, float)):
             stat["abheben"] += 1
-            if b[0] - a[0] > LUECKE_ABHEBEN:
-                stat["s_luecke_abheben"] += 1; continue
             cs = rufzeichen_bei(rz, t0 + b[0])
             if not cs or not LINIE.match(cs):
                 stat["s_kein_linienflug"] += 1; continue
             f = flughafen_an(raster, a[1:3])
             if not f:
                 stat["s_kein_flughafen"] += 1; continue
+            t_ab = b[0]; geschaetzt = 0
+            if b[0] - a[0] > LUECKE_ABHEBEN:
+                # Empfang reißt im Startlauf ab: zuletzt schnell auf der Bahn gesehen → Abheben ≈ beim Weiterbeschleunigen
+                # mit ~2,5 kn/s auf ~150 kn (höchstens ~50 s später)
+                if (gs(a) or 0) >= 30 and bahn_abstand(f, a[1:3]) <= 60 and b[0] - a[0] <= 600:
+                    t_ab = a[0] + max(0.0, 150 - gs(a)) / 2.5; geschaetzt = 1; stat["s_abheben_geschaetzt"] += 1
+                else:
+                    stat["s_luecke_abheben"] += 1; continue
             j = i - 1
             while j > 0 and tr[j - 1][3] == "ground" and tr[j][0] - tr[j - 1][0] <= LUECKE_KETTE:
                 j -= 1
             kette = tr[j:i]
+            # Variante c: Funkloch am Gate überbrücken (davor steht es abseits der Bahnen, Lücke ≤ 20 Min.)
+            beginn_c = None
+            if j > 0 and tr[j - 1][3] == "ground" and tr[j][0] - tr[j - 1][0] <= LUECKE_GATE_S \
+                    and (gs(tr[j - 1]) or 0) <= STEHEN_KN and bahn_abstand(f, tr[j - 1][1:3]) > BAHN_ABSTAND_M:
+                weg = dist_m(tr[j - 1][1:3], tr[j][1:3])
+                beginn_c = max(tr[j - 1][0], tr[j][0] - weg / ROLL_MS - PUSH_S)
             phasen = [(i0, i1) for i0, i1 in standphasen(kette)]
             gute = [(i0, i1) for i0, i1 in phasen
                     if kette[i1][0] - kette[i0][0] >= STEHEN_MIN_S and bahn_abstand(f, mittelpunkt(kette, i0, i1)) > BAHN_ABSTAND_M]
             if not gute:
+                if beginn_c is not None and 1 <= (t_ab - beginn_c) / 60 <= 90:
+                    schnell = [p for p in kette if (gs(p) or 0) >= 40 and t_ab - p[0] <= 120] + ([b] if not geschaetzt else [])
+                    out.append({"a": "S", "f": f["code"], "b": welche_bahn(f, schnell, True), "m": None, "mb": None,
+                                "mc": round((t_ab - beginn_c) / 60, 2), "g": geschaetzt, "t": int(t0 + t_ab)})
+                    stat["s_ok_funkloch"] += 1; continue
                 stat["s_kein_stand"] += 1; continue
             p0, p1 = gute[-1]
             pos = mittelpunkt(kette, p0, p1)
@@ -200,14 +220,20 @@ def werte_aus(tr, t0, raster, out, stat):
             if beginn_b is None:
                 # Kettenanfang erreicht: Transponder erst beim Zurückschieben an; sonst kam es von weiter weg
                 beginn_b = kette[0][0] if k < 0 else beginn_a
-            min_a = (b[0] - beginn_a) / 60; min_b = (b[0] - beginn_b) / 60
+            min_a = (t_ab - beginn_a) / 60; min_b = (t_ab - beginn_b) / 60
             if kette[p0][0] - beginn_b > PUSHBACK_MAX_S:
                 min_b = None
             if not (1 <= min_a <= 90):
                 stat["s_unplausibel"] += 1; continue
-            schnell = [p for p in kette if (gs(p) or 0) >= 40 and b[0] - p[0] <= 90] + [b]
+            schnell = [p for p in kette if (gs(p) or 0) >= 40 and t_ab - p[0] <= 120] + ([b] if not geschaetzt else [])
             bahn = welche_bahn(f, schnell, True)
-            out.append({"a": "S", "f": f["code"], "b": bahn, "m": round(min_a, 2), "mb": None if min_b is None else round(min_b, 2), "t": int(t0 + b[0])})
+            # Variante c = b; liegt vor der Kette ein Funkloch am Gate und fand sich nur eine Standphase nahe der Kettenmitte,
+            # bleibt c = b (die Kette enthält schon einen Stand abseits der Bahn)
+            mb_ = None if min_b is None else round(min_b, 2)
+            # m/mb nur mit gesehenem Abheben (wie bisher), mc auch mit geschätztem Abheben
+            out.append({"a": "S", "f": f["code"], "b": bahn, "m": None if geschaetzt else round(min_a, 2),
+                        "mb": None if geschaetzt else mb_, "mc": mb_,
+                        "g": geschaetzt, "t": int(t0 + t_ab)})
             stat["s_ok"] += 1
         # ---------- Landung: Luft → Boden ----------
         elif isinstance(a[3], (int, float)) and b_boden:
@@ -239,13 +265,23 @@ def werte_aus(tr, t0, raster, out, stat):
                     if kette[i1][0] - kette[i0][0] >= schwelle and bahn_abstand(f, mittelpunkt(kette, i0, i1)) > BAHN_ABSTAND_M:
                         werte[schwelle] = round((kette[i0][0] - t_auf) / 60, 2); break
             if STEHEN_MIN_S not in werte:
+                # Variante c: nach Funkloch (≤ 20 Min.) steht es abseits der Bahnen → Ende ≈ Ankunft mit Rolltempo
+                if j + 1 < n and tr[j + 1][3] == "ground" and tr[j + 1][0] - tr[j][0] <= LUECKE_GATE_S \
+                        and (gs(tr[j + 1]) or 0) <= STEHEN_KN and bahn_abstand(f, tr[j + 1][1:3]) > BAHN_ABSTAND_M:
+                    ende = min(tr[j + 1][0], tr[j][0] + dist_m(tr[j][1:3], tr[j + 1][1:3]) / ROLL_MS)
+                    mc = (ende - t_auf) / 60
+                    if 0.5 <= mc <= 60:
+                        schnell = [b] + [p for p in kette[1:] if (gs(p) or 0) >= 40 and p[0] - b[0] <= 90]
+                        out.append({"a": "L", "f": f["code"], "b": welche_bahn(f, schnell, False), "m": None, "m300": None, "m600": None,
+                                    "mc": round(mc, 2), "t": int(t0 + t_auf), "g": int(t_auf != b[0])})
+                        stat["l_ok_funkloch"] += 1; continue
                 stat["l_kein_stand"] += 1; continue
             if not (0.5 <= werte[STEHEN_MIN_S] <= 60):
                 stat["l_unplausibel"] += 1; continue
             schnell = [b] + [p for p in kette[1:] if (gs(p) or 0) >= 40 and p[0] - b[0] <= 90]
             bahn = welche_bahn(f, schnell, False)
             out.append({"a": "L", "f": f["code"], "b": bahn, "m": werte[STEHEN_MIN_S],
-                        "m300": werte.get(300), "m600": werte.get(600), "t": int(t0 + t_auf), "g": int(t_auf != b[0])})
+                        "m300": werte.get(300), "m600": werte.get(600), "mc": werte[STEHEN_MIN_S], "t": int(t0 + t_auf), "g": int(t_auf != b[0])})
             stat["l_ok"] += 1
 
 
