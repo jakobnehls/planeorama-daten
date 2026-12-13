@@ -1,26 +1,10 @@
-import csv, sys, collections, json, gzip, tarfile, math
+import csv, sys, collections, json, gzip, tarfile
 sys.path.insert(0, "rollzeiten")
 import adsb_rollen as A
-AP = ["LFPG","EDDF","WSSS","ZBAA","LIRF","OTHH","VIDP","RJAA","OMDB","LTFM","RKSI","EHAM","EGLL","LEMD"]
-ident = {}
-for r in csv.DictReader(open("oa/airports.csv", encoding="utf-8")):
-    c = r["icao_code"] or r["gps_code"] or r["ident"]
-    if c in AP: ident[r["ident"]] = c; print("AP", c, r["type"], r["scheduled_service"], r["latitude_deg"], r["longitude_deg"], r["elevation_ft"])
-for r in csv.DictReader(open("oa/runways.csv", encoding="utf-8")):
-    if r["airport_ident"] in ident:
-        print("RWY", ident[r["airport_ident"]], r["le_ident"], r["he_ident"], r["closed"], r["le_latitude_deg"], r["le_longitude_deg"], r["he_latitude_deg"], r["he_longitude_deg"])
+AP = ["LFPG","EDDF","LTFM","RKSI","LEMD","EGLL","OMDB","EHAM"]
 raster, n = A.lade_oa("oa")
-# Diagnose: je Flughafen (nahe Referenzpunkt) Grund des Ausfalls
-ref = {}
-for r in csv.DictReader(open("oa/airports.csv", encoding="utf-8")):
-    c = r["icao_code"] or r["gps_code"] or r["ident"]
-    if c in AP: ref[c] = (float(r["latitude_deg"]), float(r["longitude_deg"]))
-def naher(p):
-    for c, q in ref.items():
-        if A.dist_m(p, q) < 6000: return c
-st = collections.defaultdict(collections.Counter)
-orig = A.flughafen_an
-tf = tarfile.open(fileobj=sys.stdin.buffer, mode="r|"); nf = 0; bsp = collections.Counter()
+H = collections.defaultdict(collections.Counter); G = collections.defaultdict(collections.Counter); D = collections.defaultdict(collections.Counter)
+tf = tarfile.open(fileobj=sys.stdin.buffer, mode="r|"); nf = 0
 for m in tf:
     if not m.isfile() or "trace_full_" not in m.name: continue
     raw = tf.extractfile(m).read()
@@ -30,16 +14,17 @@ for m in tf:
     for i in range(1, len(tr)):
         a, b = tr[i-1], tr[i]
         if a[3] == "ground" and isinstance(b[3], (int, float)):
-            c = naher(a[1:3])
-            if not c: continue
-            s = collections.Counter(); out = []
-            A.werte_aus(tr[max(0, i-400):i+3], 0, raster, out, s)
-            k = [x for x in s if x.startswith("s_")]
-            st[c]["S:" + ",".join(sorted(k))] += 1
-            if c in ("LFPG","EDDF","ZBAA") and bsp[c] < 3 and "s_kein_stand" in k:
-                bsp[c] += 1
-                j = i - 1
-                while j > 0 and tr[j-1][3] == "ground" and tr[j][0]-tr[j-1][0] <= 120: j -= 1
-                print("BSP", c, [(int(p[0]-tr[j][0]), A.gs(p), round(A.bahn_abstand(orig(raster,a[1:3]) or {"bahnen":[]}, p[1:3])) if orig(raster,a[1:3]) else None) for p in tr[j:i]][::max(1,(i-j)//40)])
+            f = A.flughafen_an(raster, a[1:3])
+            if not f or f["code"] not in AP: continue
+            c = f["code"]; gap = b[0] - a[0]
+            H[c][min(int(gap // 60), 30)] += 1
+            if gap > 60:
+                G[c][min(int((A.gs(a) or 0) // 20) * 20, 160)] += 1
+                D[c][min(int(A.bahn_abstand(f, a[1:3]) // 50) * 50, 500)] += 1
+                hoehe = b[3] - (f["hoehe"] or 0)
+                D[c]["hoehe_" + str(min(int(hoehe // 2000) * 2000, 20000))] += 1
     if nf >= 150000: break
-for c in AP: print("STAT", c, dict(st[c].most_common(6)))
+for c in AP:
+    print("GAP_MIN", c, sorted(H[c].items()))
+    print("GS_LETZTER", c, sorted(G[c].items()))
+    print("BAHN_M/HOEHE", c, sorted(D[c].items(), key=str))
