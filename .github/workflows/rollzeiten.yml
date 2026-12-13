@@ -9,6 +9,11 @@ on:
   schedule:
     - cron: "23 4 6 * *" # am 6. jedes Monats ca. 5:23 Uhr deutscher Zeit
   workflow_dispatch:
+    inputs:
+      neu:
+        description: "Alle Zwischenergebnisse neu berechnen (nach Änderung der Messregeln)"
+        type: boolean
+        default: false
 permissions:
   contents: write # für die Releases
 concurrency:
@@ -30,28 +35,29 @@ jobs:
             gh release create rollzeiten-roh -R "$GITHUB_REPOSITORY" --title "Rollzeiten – Zwischenergebnisse" \
               --notes "Je Tag (adsb.lol, ODbL 1.0) bzw. Monat (BTS, gemeinfrei) eine Datei mit Rollzeit-Ereignissen/Häufigkeiten. Erzeugt von rollzeiten.yml." || true
           gh release view rollzeiten-roh -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > vorhanden.txt || true
+          if [ "${{ inputs.neu }}" = "true" ]; then : > vorhanden.txt; fi
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import datetime, json, subprocess
           heute = datetime.date.today(); vorh = set(open("vorhanden.txt").read().split())
-          tage = []
-          for d in range(90, 1, -1):
-              t = heute - datetime.timedelta(days=d)
-              if t.day in (3, 10, 17, 24) and f"adsb_rollen_{t}.json.gz" not in vorh:
-                  tage.append(str(t))
-          monate = []; gefunden = 0
+          monate = []; gefunden = 0; bts_alle = []
           j, m = heute.year, heute.month
           for _ in range(8):  # rückwärts bis 3 verfügbare Monate gefunden
               m -= 1
               if m == 0: j, m = j - 1, 12
               name = f"bts_rollen_{j}_{m:02d}.json.gz"
               if name in vorh:
-                  gefunden += 1
+                  gefunden += 1; bts_alle.append((j, m))
               else:
                   url = f"https://transtats.bts.gov/PREZIP/On_Time_Reporting_Carrier_On_Time_Performance_1987_present_{j}_{m}.zip"
                   code = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-I", url], capture_output=True, text=True).stdout
                   if code == "200":
-                      monate.append(f"{j} {m}"); gefunden += 1
+                      monate.append(f"{j} {m}"); gefunden += 1; bts_alle.append((j, m))
               if gefunden >= 3: break
+          # adsb.lol: Stichprobentage der letzten 90 Tage + dieselben Tage in den BTS-Monaten (für den fairen Vergleich)
+          kandidaten = {heute - datetime.timedelta(days=d) for d in range(90, 1, -1)}
+          for j, m in bts_alle:
+              kandidaten |= {datetime.date(j, m, t) for t in (3, 10, 17, 24)}
+          tage = sorted(str(t) for t in kandidaten if t.day in (3, 10, 17, 24) and f"adsb_rollen_{t}.json.gz" not in vorh)
           print("tage=" + json.dumps(tage)); print("monate=" + json.dumps(monate))
           import sys; print("Tage:", tage, "Monate:", monate, file=sys.stderr)
           PY
@@ -63,7 +69,7 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 8
       matrix:
         tag: ${{ fromJson(needs.plan.outputs.tage) }}
     steps:

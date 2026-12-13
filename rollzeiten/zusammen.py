@@ -72,16 +72,26 @@ def main():
 
     # ---------- adsb.lol ----------
     ereig = defaultdict(lambda: {"S": [], "L": []})
-    tage = []; stat_ges = defaultdict(int)
+    ereig_v = defaultdict(lambda: {"S": [], "L": []})   # nur Tage in den BTS-Monaten (fairer Vergleich)
+    tage = []; tage_v = []; stat_ges = defaultdict(int)
     for d in sorted(glob.glob(os.path.join(roh, "adsb_rollen_*.json.gz"))):
         tag = datetime.date.fromisoformat(os.path.basename(d)[12:22])
-        if not (stich - datetime.timedelta(days=90) <= tag <= stich):
+        neu = stich - datetime.timedelta(days=90) <= tag <= stich
+        vgl = tag.strftime("%Y-%m") in bts_monate
+        if not (neu or vgl):
             continue
-        j = json.load(gzip.open(d, "rt")); tage.append(str(tag))
-        for k, v in j.get("statistik", {}).items():
-            stat_ges[k] += v
+        j = json.load(gzip.open(d, "rt"))
+        if neu:
+            tage.append(str(tag))
+            for k, v in j.get("statistik", {}).items():
+                stat_ges[k] += v
+        if vgl:
+            tage_v.append(str(tag))
         for e in j["ereignisse"]:
-            ereig[e["f"]][e["a"]].append(e)
+            if neu:
+                ereig[e["f"]][e["a"]].append(e)
+            if vgl:
+                ereig_v[e["f"]][e["a"]].append(e)
 
     def adsb_median(liste, feld):
         w = [e[feld] for e in liste if e.get(feld) is not None]
@@ -158,7 +168,7 @@ def main():
     diffs = defaultdict(list)  # (art, feld, hälfte) → [adsb − BTS]
     zeilen.append(f"{'ICAO':6} H  {'BTS Start':>9} {'adsb m':>7} {'adsb mb':>7} {'n':>5} | {'BTS Land':>8} {'m120':>6} {'m300':>6} {'m600':>6} {'n':>5}")
     for icao, bs, bn, bl, bln in us:
-        e = ereig.get(icao)
+        e = ereig_v.get(icao)
         if not e:
             continue
         sp = {f: adsb_median(e["S"], f) for f in VARIANTEN["S"]}
@@ -187,9 +197,9 @@ def main():
 
     kopf = [
         "Ehrliche Prüfung: adsb.lol-Rollzeiten gegen BTS (amtlich gemessen) an US-Flughäfen",
-        f"Stand {jetzt}. BTS-Monate: {', '.join(bts_monate)}. adsb.lol-Tage: {', '.join(tage)}.",
-        f"Nur Flughäfen mit BTS n ≥ {MIN_BTS_VERGLEICH} und adsb.lol n ≥ {MIN_FLUGHAFEN}. Achtung: BTS = Monate, adsb.lol = Stichprobentage;",
-        "Zeiträume überlappen nur teilweise (BTS hinkt ~2,5 Monate hinterher). Saison/Wetter erklären einen Teil der Abweichung.",
+        f"Stand {jetzt}. BTS-Monate: {', '.join(bts_monate)}. Verglichen mit adsb.lol-Tagen aus denselben Monaten: {', '.join(tage_v)}.",
+        f"Nur Flughäfen mit BTS n ≥ {MIN_BTS_VERGLEICH} und adsb.lol n ≥ {MIN_FLUGHAFEN}. BTS = alle Flüge der Monate, adsb.lol = 4 Stichprobentage",
+        "je Monat; BTS misst Off-Block/On-Block mit Bordsensoren, adsb.lol sieht nur, was empfangen wird (Transponder oft erst beim Zurückschieben an).",
         "",
         "Varianten Start:  m  = Ende der letzten Standphase (z. B. Triebwerkstart) → Abheben",
         "                  mb = wie m, aber inkl. Zurückschieben vom Gate (näher an BTS „Off-Block“)",
@@ -207,7 +217,8 @@ def main():
         for f in VARIANTEN[art]:
             for h in "AB":
                 kopf.append(zusammenfassung(art, f, h))
-    kopf += ["", "adsb.lol-Filter (Summe aller Tage): " + json.dumps(dict(stat_ges), ensure_ascii=False), "",
+    kopf += ["", f"rollzeiten.json nutzt die adsb.lol-Tage der letzten 90 Tage: {', '.join(tage)}",
+             "adsb.lol-Filter (Summe dieser Tage): " + json.dumps(dict(stat_ges), ensure_ascii=False), "",
              f"Ergebnis rollzeiten.json: {len(fl)} Flughäfen, davon BTS {sum(1 for v in fl.values() if v['quelle'] == 'BTS')}, "
              f"adsb.lol {sum(1 for v in fl.values() if v['quelle'] == 'adsb.lol')}; mit Landung {sum(1 for v in fl.values() if 'landung' in v)}; "
              f"mit Startbahnen {sum(1 for v in fl.values() if 'bahnen' in v)}", "", "== Je Flughafen (Minuten, Median) =="]

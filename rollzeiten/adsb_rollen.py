@@ -26,6 +26,7 @@ STEHEN_MIN_S = 120      # s: Mindestdauer einer Standphase
 BAHN_ABSTAND_M = 250    # m: Standphasen näher an einer Bahnmittellinie zählen nicht (Rollhalt)
 PUSHBACK_M = 200        # m: frühere Standphase so nah dran = Gate vor dem Zurückschieben
 LANDUNG_STEHEN_S = (120, 300, 600)  # Varianten für „Parkposition erreicht“ (Prüfung gegen BTS)
+PUSHBACK_MAX_S = 600    # s: länger als 10 Min. „Zurückschieben + Triebwerkstart“ ist unplausibel → nur Variante a
 
 
 def dist_m(a, b):
@@ -58,7 +59,11 @@ def lade_oa(ordner):
         if r["scheduled_service"] != "yes" and r["type"] != "large_airport":
             continue
         code = r["icao_code"] or r["gps_code"] or r["ident"]
-        flugh[r["ident"]] = {"code": code, "bahnen": []}
+        try:
+            hoehe = float(r["elevation_ft"])
+        except ValueError:
+            hoehe = None
+        flugh[r["ident"]] = {"code": code, "bahnen": [], "hoehe": hoehe}
     for r in csv.DictReader(open(os.path.join(ordner, "runways.csv"), encoding="utf-8")):
         f = flugh.get(r["airport_ident"])
         if not f or r["closed"] == "1":
@@ -196,25 +201,33 @@ def werte_aus(tr, t0, raster, out, stat):
                 # Kettenanfang erreicht: Transponder erst beim Zurückschieben an; sonst kam es von weiter weg
                 beginn_b = kette[0][0] if k < 0 else beginn_a
             min_a = (b[0] - beginn_a) / 60; min_b = (b[0] - beginn_b) / 60
+            if kette[p0][0] - beginn_b > PUSHBACK_MAX_S:
+                min_b = None
             if not (1 <= min_a <= 90):
                 stat["s_unplausibel"] += 1; continue
             schnell = [p for p in kette if (gs(p) or 0) >= 40 and b[0] - p[0] <= 90] + [b]
             bahn = welche_bahn(f, schnell, True)
-            out.append({"a": "S", "f": f["code"], "b": bahn, "m": round(min_a, 2), "mb": round(min(min_b, 120), 2), "t": int(t0 + b[0])})
+            out.append({"a": "S", "f": f["code"], "b": bahn, "m": round(min_a, 2), "mb": None if min_b is None else round(min_b, 2), "t": int(t0 + b[0])})
             stat["s_ok"] += 1
         # ---------- Landung: Luft → Boden ----------
         elif isinstance(a[3], (int, float)) and b_boden:
             stat["aufsetzen"] += 1
-            if a[3] >= 1500 or b[0] - a[0] > LUECKE_ABHEBEN:
-                stat["l_luecke_aufsetzen"] += 1; continue
-            if (gs(b) or 0) < 50:
-                stat["l_zu_langsam"] += 1; continue
-            cs = rufzeichen_bei(rz, t0 + b[0])
-            if not cs or not LINIE.match(cs):
-                stat["l_kein_linienflug"] += 1; continue
             f = flughafen_an(raster, b[1:3])
             if not f:
                 stat["l_kein_flughafen"] += 1; continue
+            ueber = a[3] - (f["hoehe"] or 0)   # Höhe über dem Flughafen (barometrisch, grob)
+            if ueber >= 1500 or b[0] - a[0] > LUECKE_ABHEBEN:
+                stat["l_luecke_aufsetzen"] += 1; continue
+            t_auf = b[0]
+            if (gs(b) or 0) < 50:
+                # Manche Transponder melden „Boden“ erst nach dem Abbremsen: dann zählt der letzte Luftpunkt,
+                # wenn er knapp über dem Platz und höchstens 30 s vorher war
+                if ueber > 300 or b[0] - a[0] > 30:
+                    stat["l_zu_langsam"] += 1; continue
+                t_auf = a[0]; stat["l_aufsetzen_geschaetzt"] += 1
+            cs = rufzeichen_bei(rz, t0 + b[0])
+            if not cs or not LINIE.match(cs):
+                stat["l_kein_linienflug"] += 1; continue
             j = i
             while j + 1 < n and tr[j + 1][3] == "ground" and tr[j + 1][0] - tr[j][0] <= LUECKE_KETTE:
                 j += 1
@@ -224,7 +237,7 @@ def werte_aus(tr, t0, raster, out, stat):
             for schwelle in LANDUNG_STEHEN_S:
                 for i0, i1 in phasen:
                     if kette[i1][0] - kette[i0][0] >= schwelle and bahn_abstand(f, mittelpunkt(kette, i0, i1)) > BAHN_ABSTAND_M:
-                        werte[schwelle] = round((kette[i0][0] - b[0]) / 60, 2); break
+                        werte[schwelle] = round((kette[i0][0] - t_auf) / 60, 2); break
             if STEHEN_MIN_S not in werte:
                 stat["l_kein_stand"] += 1; continue
             if not (0.5 <= werte[STEHEN_MIN_S] <= 60):
@@ -232,7 +245,7 @@ def werte_aus(tr, t0, raster, out, stat):
             schnell = [b] + [p for p in kette[1:] if (gs(p) or 0) >= 40 and p[0] - b[0] <= 90]
             bahn = welche_bahn(f, schnell, False)
             out.append({"a": "L", "f": f["code"], "b": bahn, "m": werte[STEHEN_MIN_S],
-                        "m300": werte.get(300), "m600": werte.get(600), "t": int(t0 + b[0])})
+                        "m300": werte.get(300), "m600": werte.get(600), "t": int(t0 + t_auf), "g": int(t_auf != b[0])})
             stat["l_ok"] += 1
 
 
@@ -306,7 +319,7 @@ def main():
                "quellen": ["adsb.lol globe_history (ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/)",
                            "OurAirports (gemeinfrei)"],
                "erklaerung": "a=S Start (m = Minuten Ende Standphase → Abheben, mb = mit Zurückschieben), "
-                             "a=L Landung (m/m300/m600 = Minuten Aufsetzen → erste Standphase ≥120/300/600 s); "
+                             "a=L Landung (m/m300/m600 = Minuten Aufsetzen → erste Standphase ≥120/300/600 s; g=1: Aufsetzen aus letztem Luftpunkt geschätzt); "
                              "f = Flughafen (ICAO), b = Bahn, t = Abheben/Aufsetzen (Unix-Zeit)",
                "statistik": dict(stat), "ereignisse": out}, gzip.open(ziel, "wt"))
     print("FERTIG", nflz, "Flugzeuge", json.dumps(dict(stat)), f"{int(time.time() - t_s)} s", flush=True)
