@@ -30,7 +30,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           fehler=0
-          for wf in wetter-vorrat-ecmwf.yml pruefung.yml wikidata.yml lebenszeichen.yml; do
+          for wf in wetter-vorrat-ecmwf.yml pruefung.yml wikidata.yml hoehenwind-archiv.yml lebenszeichen.yml; do
             if [ -f ".github/workflows/$wf" ]; then
               if gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/enable" --silent; then
                 echo "eingeschaltet: $wf"
