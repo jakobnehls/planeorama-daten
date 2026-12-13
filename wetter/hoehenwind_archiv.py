@@ -20,7 +20,7 @@ Aufruf:
 Vorhandene Zeiten aus --alt werden übernommen, nur fehlende werden geholt. Schreibt die Ausgabe nur,
 wenn etwas Neues dazugekommen ist; Rückgabe 0 = neu geschrieben, 3 = nichts Neues, 1 = Fehler.
 """
-import concurrent.futures, datetime, json, os, sys, time, urllib.error, urllib.request
+import concurrent.futures, datetime, json, os, random, sys, time, urllib.error, urllib.request
 import numpy as np
 
 EC = "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com"
@@ -36,7 +36,8 @@ BREITEN = np.linspace(90, -90, 361).astype(np.float32)
 LAENGEN = (np.arange(720) * 0.5 - 180).astype(np.float32)
 
 
-def hole(url, a=None, b=None, versuche=4):
+def hole(url, a=None, b=None, versuche=8):
+    """AWS antwortet bei vielen Abrufen zeitweise mit 503 („langsamer bitte“) → mit wachsenden Pausen neu versuchen."""
     for v in range(versuche):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "PlaneOrama-Hoehenwind/1.0"})
@@ -49,13 +50,13 @@ def hole(url, a=None, b=None, versuche=4):
                 return None
         except Exception:
             pass
-        time.sleep(3 * (v + 1))
+        time.sleep(min(60, 2 ** v * 2) + random.random() * 3)
     return None
 
 
 def lauf_url(t):
-    strom = "oper" if t.hour in (0, 12) else "scda"   # 06/18 UTC heißen bei ECMWF „scda“
-    return f"{EC}/{t:%Y%m%d}/{t:%H}z/ifs/0p25/{strom}/{t:%Y%m%d%H}0000-0h-{strom}-fc"
+    # Alle vier Läufe (auch 06/18 UTC) liegen auf AWS unter „oper“ (geprüft 13.12.2026; Daten ab 18.1.2023)
+    return f"{EC}/{t:%Y%m%d}/{t:%H}z/ifs/0p25/oper/{t:%Y%m%d%H}0000-0h-oper-fc"
 
 
 def feld(daten):
@@ -152,8 +153,20 @@ def main():
     neu = 0
     index = {z: i for i, z in enumerate(zeiten)}
     probleme = []
-    with concurrent.futures.ThreadPoolExecutor(4) as ex:
+    with concurrent.futures.ThreadPoolExecutor(2) as ex:
+        nochmal = []
         for t, erg, fehler in ex.map(zeit_holen, fehlend):
+            if erg:
+                i = index[t]
+                U[i], V[i], da[i] = erg["u"], erg["v"], True
+                neu += 1
+            else:
+                nochmal.append(t)
+    if nochmal:   # zweiter Durchgang, einzeln und nach einer Pause
+        print(f"{len(nochmal)} Zeiten im ersten Durchgang fehlgeschlagen, zweiter Durchgang …", flush=True)
+        time.sleep(30)
+        for t in nochmal:
+            t, erg, fehler = zeit_holen(t)
             if erg:
                 i = index[t]
                 U[i], V[i], da[i] = erg["u"], erg["v"], True
