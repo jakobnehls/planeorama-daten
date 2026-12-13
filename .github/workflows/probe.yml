@@ -1,16 +1,24 @@
-name: probe-aws
+name: probe-rollzeiten
 on: push
 jobs:
-  p:
+  bts:
     runs-on: ubuntu-latest
     steps:
       - run: |
           set +e
-          B=https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com
-          for p in 20261101/00z/ifs/0p25/oper/20261101000000-0h 20261101/06z/ifs/0p25/oper/20261101060000-0h 20261205/00z/ifs/0p25/oper/20261205000000-0h 20261101/12z/ifs/0p25/oper/20261101120000-0h; do
-            echo "== $p"; curl -s "$B/?list-type=2&prefix=$p" | grep -o '<Key>[^<]*</Key>\|<Size>[^<]*</Size>'; done
-          for u in 20261101/00z/ifs/0p25/oper/20261101000000-0h-oper-fc.index 20261101/06z/ifs/0p25/oper/20261101060000-0h-oper-fc.index 20261205/00z/ifs/0p25/oper/20261205000000-0h-oper-fc.index; do
-            echo "$u -> $(curl -s -o /dev/null -w '%{http_code} %{size_download}' $B/$u)"; done
-          curl -s $B/20261101/06z/ifs/0p25/oper/20261101060000-0h-oper-fc.index | grep '"250"' | grep '"u"\|"v"'
-          echo "== first day prefixes"; curl -s "$B/?list-type=2&delimiter=/" | grep -o '<Prefix>[^<]*</Prefix>' | head -3
-          echo "== 20260901/00z/ifs/0p25/oper 0h"; curl -s "$B/?list-type=2&prefix=20260901/00z/ifs/0p25/oper/20260901000000-0h" | grep -o '<Key>[^<]*</Key>'
+          for m in 2026_9 2026_10; do
+            U="https://transtats.bts.gov/PREZIP/On_Time_Reporting_Carrier_On_Time_Performance_1987_present_$m.zip"
+            echo "$m -> $(curl -s -o /dev/null -w '%{http_code} %{size_download}' -I "$U")"
+          done
+          curl -sSL --retry 3 -o b.zip "https://transtats.bts.gov/PREZIP/On_Time_Reporting_Carrier_On_Time_Performance_1987_present_2026_9.zip"; ls -la b.zip; unzip -l b.zip
+          unzip -p b.zip '*.csv' | head -2
+          unzip -p b.zip '*.csv' | wc -l
+  adsb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          T=v2026.12.10-planes-readsb-prod-0; R=https://github.com/adsblol/globe_history_2026/releases/download/$T
+          time curl -sfL -o aa $R/$T.tar.aa; time curl -sfL -o ab $R/$T.tar.ab; ls -la aa ab
+          cat aa ab | python3 p/boden.py
