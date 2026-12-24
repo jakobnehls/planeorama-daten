@@ -85,12 +85,35 @@ test.describe("Flugsuche im Browser", () => {
     expect(fehler).toEqual([]);
   });
 
+  // Fehler vom 24.12.2026: Die Suche war erst nach der Antwort von /api/flights bereit; wer vorher abschickte,
+  // bekam die Seite neu geladen statt eines Ergebnisses. Hier wird /api/flights künstlich um 1,5 s verzögert
+  // und sofort gesucht – das Ergebnis muss trotzdem erscheinen, ohne dass die Seite neu lädt.
+  test(`Suche sofort nach dem Laden (/api/flights 1,5 s verzögert): ${KURZ}`, async ({ page }) => {
+    const fehler = fehlerSammeln(page);
+    let verzoegert = 0;
+    await page.route("**/api/flights*", async (route) => {
+      verzoegert++;
+      await new Promise((r) => setTimeout(r, 1_500));
+      await route.continue().catch(() => {}); // Seite evtl. schon weiter – dann nichts mehr zu tun
+    });
+    await page.goto("/");
+    let neuGeladen = 0;
+    page.on("domcontentloaded", () => neuGeladen++); // nur echtes Neuladen, keine Adressänderung per history
+    await suchen(page, KURZ, morgen());
+    await ergebnisPruefen(page);
+    expect(neuGeladen, "Die Seite hat sich beim Abschicken neu geladen").toBe(0);
+    if (verzoegert === 0) test.info().annotations.push({ type: "Hinweis", description: "/api/flights wurde nicht abgefragt – Verzögerung hat nicht gegriffen" });
+    expect(fehler).toEqual([]);
+  });
+
   test("alle Beispiel-Knöpfe liefern ein Ergebnis", async ({ page }, info) => {
     test.skip(info.project.name !== "Desktop", "reicht einmal");
     const fehler = fehlerSammeln(page);
     await page.goto("/");
+    // Die Knöpfe entstehen erst, wenn /api/flights geantwortet hat → bis zu 5 s auf den ersten warten
+    await page.locator("#samples [data-c]").first().waitFor({ state: "attached", timeout: 5_000 }).catch(() => {});
     const anzahl = await page.locator("#samples [data-c]").count();
-    test.skip(anzahl === 0, "keine Beispiel-Knöpfe mehr auf der Seite");
+    test.skip(anzahl === 0, "auch nach 5 s keine Beispiel-Knöpfe auf der Seite");
     for (let i = 0; i < anzahl; i++) {
       const knopf = page.locator("#samples [data-c]").nth(i);
       const code = await knopf.getAttribute("data-c");
