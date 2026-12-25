@@ -12,6 +12,8 @@
 
 - **Rollzeiten** (`rollzeiten/`, `.github/workflows/rollzeiten.yml`): am 6. jedes Monats Rollzeiten je Flughafen (Minuten vom Gate bis zum Abheben und vom Aufsetzen bis zur Parkposition, Median). USA aus der amtlichen BTS-Statistik, übrige Flughäfen und Bahnwerte aus adsb.lol-Bodenpositionen. Ergebnis unter [Releases](../../releases) „rollzeiten“: `rollzeiten.json` und `vergleich.txt` (ehrliche Prüfung: adsb.lol gegen BTS an US-Flughäfen).
 
+- **NAT-Tracks** (`nat/nat_abruf.py`): holt zweimal täglich (ca. 14:30 und 22:30 UTC) die Nordatlantik-Tracks von der FAA-Seite und schickt sie an den Worker (`/api/nat`). Braucht die Geheimnisse `NAT_URL` und `NAT_SCHLUESSEL`; ohne sie wird nur abgerufen und geprüft. Im Protokoll steht nur eine Zusammenfassung, nicht der Meldungstext.
+
 - **Lebenszeichen** (`.github/workflows/lebenszeichen.yml`): hält einmal pro Woche die Zeitpläne eingeschaltet, damit GitHub sie nicht nach 60 Tagen ohne Änderung abschaltet. Wer einen neuen Ablauf mit Zeitplan anlegt, trägt ihn dort in die Liste ein.
 
 ## Quellen und Lizenzen
