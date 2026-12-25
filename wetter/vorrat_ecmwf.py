@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Wettervorrat für die Seite, Version 2: ECMWF-IFS-Vorhersage im 0,25°-Raster (doppelt so fein wie GFS 0,5°),
-alle 3 Stunden für die nächsten 6 Tage, in Kacheln (15° × 15°) in den Cloudflare-Speicher WETTER (Workers KV).
+bis 144 h alle 3 Stunden, danach bis 204 h alle 6 Stunden (gut 7 Tage voraus), in Kacheln (15° × 15°) in den Cloudflare-Speicher WETTER (Workers KV).
 
 Quellen und Lizenzen (geprüft 07.12.2026):
   - ECMWF IFS Open Data, © ECMWF, CC BY 4.0 – kommerzielle Nutzung und Weitergabe erlaubt, Quellenangabe Pflicht.
@@ -39,7 +39,12 @@ import base64, datetime, gzip, json, os, re, sys, time, urllib.error, urllib.req
 import numpy as np
 
 KN = 1.943844
-SCHRITTE = list(range(0, 145, 3))     # 6 Tage voraus (ECMWF 00z/12z: 3-Stunden-Schritte bis 144 h)
+SCHRITTE_KURZ = list(range(0, 145, 3))   # 0–144 h im 3-Stunden-Takt aus dem neuesten Lauf (00/06/12/18 UTC)
+# Dahinter 150–204 h im 6-Stunden-Takt. Diese Zeiten gibt es nur in den Läufen 00 und 12 UTC (die reichen bis 360 h).
+# Ist der neueste Lauf 06/18 UTC, kommen sie aus dem 6 Stunden älteren 00/12-UTC-Lauf (gleiche Gültigkeitszeiten).
+# So reicht der Vorrat auch kurz vor dem nächsten Lauf noch gut 7 Tage voraus (neu 25.12.2026, vorher 144 h).
+SCHRITTE_LANG = list(range(150, 205, 6))
+SCHRITTE = SCHRITTE_KURZ + SCHRITTE_LANG
 RES = 0.25
 KACHEL = 15
 NX = NY = int(KACHEL / RES)
@@ -224,14 +229,14 @@ def kodieren(E, G, sfc):
     return out, int(widerspruch.sum())
 
 
-def stichprobe(A, lauf):
+def stichprobe(A, lauf, schritte):
     orte = {"Frankfurt": (50.03, 8.57), "London": (51.47, -0.45), "Keflavik": (63.98, -22.6), "Singapur": (1.36, 103.99)}
     for name, (la, lo) in orte.items():
         j, i = int(round((la + 90) / RES)), int(round((lo + 180) / RES))
         z = []
-        for s in (0, 2, 4):
+        for s in (0, 2, 4, len(schritte) - 1):
             w = A[:, s, j, i]
-            z.append(f"+{SCHRITTE[s]}h tief {w[0]} mittel {w[1]} hoch {w[2]} Wind {int(w[3]) - 128}/{int(w[4]) - 128} "
+            z.append(f"+{schritte[s]}h tief {w[0]} mittel {w[1]} hoch {w[2]} Wind {int(w[3]) - 128}/{int(w[4]) - 128} "
                      f"Sicht {w[5]} Basis {w[6]} Art {w[7]} Höhenwind {(int(w[9]) - 128) * 2}/{(int(w[10]) - 128) * 2} kn "
                      f"CAPE {'fehlt' if w[11] == 255 else str(int(w[11]) * 20) + ' J/kg'}")
         print(f"  {name}: " + " | ".join(z), flush=True)
@@ -303,16 +308,38 @@ def main():
     trocken = "--trocken" in sys.argv
     if not trocken:
         schluessel_pruefen()
-    ec = letzter_lauf(ec_url, SCHRITTE[-1])
+    ec = letzter_lauf(ec_url, SCHRITTE_KURZ[-1])
     if not ec:
         raise SystemExit("Kein vollständiger ECMWF-Lauf gefunden")
     gfs = letzter_lauf(gfs_url, 120)
-    print("ECMWF-Lauf", ec.isoformat(), "| GFS-Lauf (Sicht/Untergrenze)", gfs.isoformat() if gfs else "keiner", flush=True)
+    # Lauf für 150–204 h: der neueste 00/12-UTC-Lauf, der 204 h (+ Versatz) schon hat
+    lang = None
+    for zurueck in (0, 6, 12, 18):
+        kand = ec - datetime.timedelta(hours=zurueck)
+        if kand.hour in (0, 12) and hole(ec_url(kand, SCHRITTE_LANG[-1] + zurueck) + ".index"):
+            lang = kand
+            break
+    print("ECMWF-Lauf", ec.isoformat(), "| für 150–204 h:", lang.isoformat() if lang else "keiner (Vorrat nur bis 144 h)",
+          "| GFS-Lauf (Sicht/Untergrenze)", gfs.isoformat() if gfs else "keiner", flush=True)
+    schritte = SCHRITTE_KURZ + (SCHRITTE_LANG if lang else [])
     stapel = {k: [] for k in FELDER}
     sfc, zweifel = None, 0
     gfs_cache = {}
-    for s in SCHRITTE:
-        E = ec_schritt(ec, s)
+    for s in list(schritte):
+        if s > SCHRITTE_KURZ[-1]:
+            versatz = int((ec - lang).total_seconds() // 3600)
+            E = ec_schritt(lang, s + versatz)
+            if not E or not all(k in E for k in ("low", "mid", "high", "u", "v")):
+                # Lieber ein kürzerer Vorrat als halbe Werte: die langen Schritte ganz weglassen
+                print(f"  +{s} h (Lauf {lang:%d.%m. %H} UTC, +{s + versatz} h) unvollständig: {sorted(E or {})} → Vorrat nur bis "
+                      f"{SCHRITTE_KURZ[-1]} h", flush=True)
+                schritte = [x for x in schritte if x <= SCHRITTE_KURZ[-1]]
+                for k in FELDER:
+                    del stapel[k][len(schritte):]
+                lang = None
+                break
+        else:
+            E = ec_schritt(ec, s)
         if not E or not all(k in E for k in ("low", "mid", "high", "u", "v")):
             raise SystemExit(f"ECMWF-Schritt {s} unvollständig: {sorted(E or {})}")
         G = {}
@@ -330,10 +357,10 @@ def main():
         for k in FELDER:
             stapel[k].append(K[k])
         print(f"  +{s:3d} h: ECMWF {sorted(E)} GFS {sorted(G)}", flush=True)
-    print(f"Wolkenuntergrenze als unsicher markiert: {zweifel / len(SCHRITTE) / (720 * 1440) * 100:.1f} % der Punkte", flush=True)
+    print(f"Wolkenuntergrenze als unsicher markiert: {zweifel / len(schritte) / (720 * 1440) * 100:.1f} % der Punkte", flush=True)
     A = np.stack([np.stack(stapel[k]) for k in FELDER])     # [Feld][Schritt][720][1440]
     del stapel
-    stichprobe(A, ec)
+    stichprobe(A, ec, schritte)
     ic = FELDER.index("cape")
     fehlt = float((A[ic] == 255).mean()) * 100
     print(f"CAPE: fehlt bei {fehlt:.1f} % der Werte, größter Wert {int(A[ic][A[ic] != 255].max(initial=0)) * 20} J/kg", flush=True)
@@ -346,7 +373,8 @@ def main():
             gesamt += len(z)
             eintraege.append({"key": f"ec:{la}:{lo}", "value": base64.b64encode(z).decode(), "base64": True})
     meta = {"lauf": ec.strftime("%Y-%m-%dT%H:%MZ"), "lauf_gfs": gfs.strftime("%Y-%m-%dT%H:%MZ") if gfs else None,
-            "t0": int(ec.timestamp() * 1000), "schritte_h": SCHRITTE, "res": RES, "kachel": KACHEL,
+            "t0": int(ec.timestamp() * 1000), "schritte_h": schritte,
+            "lauf_lang": lang.strftime("%Y-%m-%dT%H:%MZ") if lang else None, "res": RES, "kachel": KACHEL,
             "nx": NX, "ny": NY, "felder": FELDER, "quelle": QUELLE}
     print(f"{len(eintraege) + 1} Einträge, zusammen {gesamt / 1e6:.1f} MB (größte Kachel "
           f"{max(len(e['value']) for e in eintraege) * 3 / 4 / 1e6:.2f} MB)", flush=True)
