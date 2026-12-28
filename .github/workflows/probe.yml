@@ -1,24 +1,17 @@
-name: probe-hoehenwind-vorhersage-test
+name: probe-spiegel
 on: push
-permissions:
-  contents: write
 jobs:
   p:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      GH_TOKEN: ${{ github.token }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install eccodes numpy
-      - run: python3 wetter/hoehenwind_vorhersage_test.py
-      - name: Release
-        run: |
-          ls -la ausgabe
-          gh release delete hoehenwind-vorhersage-test -y --cleanup-tag -R "$GITHUB_REPOSITORY" 2>/dev/null || true
-          gh release create hoehenwind-vorhersage-test ausgabe/*.npz -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Höhenwind-Vorhersage 250 hPa – Test 21.–24.12.2026" \
-            --notes "Einmaliger Test (Routen-Chat, 28.12.2026). u/v 250 hPa, weltweit 0,5°, gültig 21.12. 00 UTC bis 24.12. 12 UTC alle 6 h, je Datei ein Vorlauf (24/72/120/168 h; Läufe 00/12 UTC, sonst nächstälterer Lauf → schritte_h). Format wie hoehenwind_archiv.py, plus vorlauf_h, schritte_h, laeufe. Erzeugt von wetter/hoehenwind_vorhersage_test.py (Zweig probe-aws). Quelle: ECMWF IFS Open Data, © ECMWF, accessed via Amazon Web Services, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); verändert (Auszug, ausgedünnt, gerundet)."
+      - run: |
+          set +e
+          P=20261220/00z/ifs/0p25/oper/20261220000000-24h-oper-fc.index
+          for i in 1 2 3; do echo "AWS  -> $(curl -s -o /dev/null -w '%{http_code} %{size_download} %{time_total}s' https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/$P)"; done
+          for i in 1 2 3; do echo "GCS  -> $(curl -s -o /dev/null -w '%{http_code} %{size_download} %{time_total}s' https://storage.googleapis.com/ecmwf-open-data/$P)"; done
+          TOK=$(curl -s https://planetarycomputer.microsoft.com/api/sas/v1/token/ai4edataeuwest/ecmwf | python3 -c "import sys,json;print(json.load(sys.stdin).get('token',''))")
+          echo "Azure-Token: ${#TOK} Zeichen"
+          for i in 1 2 3; do echo "AZ   -> $(curl -s -o /dev/null -w '%{http_code} %{size_download} %{time_total}s' "https://ai4edataeuwest.blob.core.windows.net/ecmwf/$P?$TOK")"; done
+          curl -s https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com/$P | head -c 300; echo
+          curl -s "https://storage.googleapis.com/ecmwf-open-data/$P" | head -c 200; echo
