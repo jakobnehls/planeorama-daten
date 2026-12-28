@@ -17,7 +17,8 @@ Aufruf:
   python3 nat_abruf.py                                                 # ohne Geheimnisse: nur holen und prüfen
   NAT_URL=… NAT_SCHLUESSEL=… python3 nat_abruf.py --datei meldung.txt  # schickt einen vorhandenen Text (Test)
 Voraussetzung für den Seitenabruf: pip install playwright && python -m playwright install --with-deps chromium
-Rückgabe: 0 = gesendet (oder ohne Geheimnisse: Abruf in Ordnung), 1 = Fehler beim Abruf/Senden, 2 = Geheimnisse fehlen.
+Rückgabe: 0 = gesendet, oder ohne Geheimnisse: Abruf in Ordnung (dann nur ein Hinweis im Protokoll, kein Fehler);
+          1 = echter Fehler (Seite nicht erreichbar, keine NAT-Meldung gefunden, Senden fehlgeschlagen).
 """
 import json, os, re, sys, urllib.error, urllib.request
 
@@ -72,8 +73,9 @@ def main():
     print("Abruf in Ordnung:", zusammenfassung(text), flush=True)
     fehlen = [k for k in ("NAT_URL", "NAT_SCHLUESSEL") if not os.environ.get(k)]
     if fehlen:
-        print(f"Geheimnisse fehlen: {', '.join(fehlen)} → nichts gesendet.", flush=True)
-        return 2
+        # Kein Fehler (sonst bei jedem Lauf eine Mail), aber als Hinweis in der Zusammenfassung des Laufs sichtbar
+        print(f"::warning::Geheimnisse fehlen: {', '.join(fehlen)} → Abruf in Ordnung, nichts gesendet.", flush=True)
+        return 0
     try:
         status, antwort = senden(text)
     except urllib.error.HTTPError as e:
