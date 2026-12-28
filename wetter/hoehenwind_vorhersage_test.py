@@ -4,7 +4,7 @@ Einmaliger Test für den Routen-Chat (28.12.2026): alte ECMWF-Vorhersagen des H�
 Gültig 21.12.2026 00 UTC … 24.12.2026 12 UTC alle 6 h (15 Zeiten), je Vorlauf 24/72/120/168 h eine Datei.
 Lauf = Gültigkeit − Vorlauf; nur Läufe 00/12 UTC. Fällt das auf 06/18 UTC, nehmen wir den nächstälteren 00/12-UTC-Lauf
 (Vorlauf dann 6 h länger). Format wie hoehenwind_archiv.py, dazu: vorlauf_h (gewünscht), schritte_h (tatsächlich je Zeit),
-laeufe (Laufzeit je Zeit, Unix-Sekunden UTC). Quelle: ECMWF IFS Open Data über AWS (s3://ecmwf-forecasts), CC BY 4.0.
+laeufe (Laufzeit je Zeit, Unix-Sekunden UTC). Quelle: ECMWF IFS Open Data über Google Cloud (ecmwf-open-data), CC BY 4.0.
 """
 import datetime, os, sys
 import numpy as np
@@ -13,11 +13,13 @@ import hoehenwind_archiv as H  # noqa: E402
 
 UTC = datetime.timezone.utc
 ZEITEN = [datetime.datetime(2026, 12, 21, tzinfo=UTC) + datetime.timedelta(hours=6 * k) for k in range(15)]
-QUELLEN = H.QUELLEN.replace("Schritt 0 der Läufe 00/06/12/18 UTC", "Vorhersagen der Läufe 00/12 UTC")
+GCS = "https://storage.googleapis.com/ecmwf-open-data"  # offizielle ECMWF-Kopie bei Google Cloud (AWS drosselte am 28.12. mit 503 SlowDown)
+QUELLEN = (H.QUELLEN.replace("Schritt 0 der Läufe 00/06/12/18 UTC", "Vorhersagen der Läufe 00/12 UTC")
+           .replace("Amazon Web Services (s3://ecmwf-forecasts)", "Google Cloud (ecmwf-open-data)"))
 
 
 def holen(lauf, schritt):
-    url = f"{H.EC}/{lauf:%Y%m%d}/{lauf:%H}z/ifs/0p25/oper/{lauf:%Y%m%d%H}0000-{schritt}h-oper-fc"
+    url = f"{GCS}/{lauf:%Y%m%d}/{lauf:%H}z/ifs/0p25/oper/{lauf:%Y%m%d%H}0000-{schritt}h-oper-fc"
     idx = H.hole(url + ".index")
     if not idx:
         return None, "Index fehlt"
