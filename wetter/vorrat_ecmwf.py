@@ -304,6 +304,48 @@ def schluessel_pruefen():
     print("Cloudflare-Schlüssel geprüft: Zugriff auf den Wetterspeicher klappt", flush=True)
 
 
+# ===== Höhenwind als kleine Weltkarten für die Routen-Auswahl (übernommen aus fensterblick, Zweig routen/datenbank-neu,
+# werkzeuge/hoehenwind_kompakt.py, 29.12.2026) =====
+# Schlüssel h250:<Gültigkeitszeit in Stunden seit 1970, UTC, durch 6 teilbar>, Wert unkomprimiert 129.600 Bytes:
+# Bytes [Feld u, v][Zeile −90 … +89][Spalte −180 … +179] im 1°-Raster, Byte = round(kn / 2) + 128, 0 = fehlt.
+# 35 Schreibzugriffe je Lauf (70 am Tag). Der Speicher löscht alte Karten selbst (expiration_ttl).
+def hoehenwind_kompakt(u, v, schritte, lauf_s):
+    """u, v: uint8 [Schritt][720 Zeilen ab −90°][1440 Spalten ab −180°], 0,25°. lauf_s: Startzeit des Laufs (Sekunden)."""
+    aus = []
+    for i, h in enumerate(schritte):
+        stunde = lauf_s // 3600 + h
+        if stunde % 6:
+            continue
+        if (u[i][::4, ::4] == 0).any() or (v[i][::4, ::4] == 0).any():
+            print(f"  Höhenwind +{h} h unvollständig: Karte nicht geschrieben, die ältere bleibt", flush=True)
+            continue
+        roh = u[i][::4, ::4].tobytes() + v[i][::4, ::4].tobytes()
+        assert len(roh) == 129600
+        aus.append({"key": f"h250:{stunde}", "value": base64.b64encode(roh).decode(), "base64": True,
+                    "expiration_ttl": (h + 48) * 3600})
+    return aus
+
+
+def h250_pruefen(eintraege):
+    """Nach dem Hochladen: liegen die h250-Karten im Speicher und haben sie 129.600 Bytes? (3 Lesezugriffe)"""
+    konto, ns = os.environ["CF_ACCOUNT_ID"].strip(), os.environ["KV_NAMESPACE"].strip()
+    basis = f"https://api.cloudflare.com/client/v4/accounts/{konto}/storage/kv/namespaces/{ns}"
+    kopf = {"Authorization": f"Bearer {token_holen()}"}
+    geschrieben = [e["key"] for e in eintraege if e["key"].startswith("h250:")]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{basis}/keys?prefix=h250:&limit=1000", headers=kopf), timeout=60) as r:
+            da = {k["name"] for k in json.load(r).get("result", [])}
+        fehlen = [k for k in geschrieben if k not in da]
+        print(f"h250-Prüfung: {len(da)} Schlüssel h250:… im Speicher, von {len(geschrieben)} geschriebenen fehlen {len(fehlen)}",
+              flush=True)
+        for k in (geschrieben[:1] + geschrieben[-1:]):
+            with urllib.request.urlopen(urllib.request.Request(f"{basis}/values/{k}", headers=kopf), timeout=60) as r:
+                n = len(r.read())
+            print(f"  {k}: {n} Bytes {'(richtig)' if n == 129600 else '(FALSCH, erwartet 129600)'}", flush=True)
+    except Exception as e:          # Prüfung darf den Vorrat nicht kaputtmachen
+        print(f"h250-Prüfung nicht möglich: {type(e).__name__}: {str(e)[:200]}", flush=True)
+
+
 def main():
     trocken = "--trocken" in sys.argv
     if not trocken:
@@ -378,9 +420,14 @@ def main():
             "nx": NX, "ny": NY, "felder": FELDER, "quelle": QUELLE}
     print(f"{len(eintraege) + 1} Einträge, zusammen {gesamt / 1e6:.1f} MB (größte Kachel "
           f"{max(len(e['value']) for e in eintraege) * 3 / 4 / 1e6:.2f} MB)", flush=True)
+    eintraege += hoehenwind_kompakt(A[FELDER.index("u250")], A[FELDER.index("v250")], schritte, int(ec.timestamp()))
+    h = [e for e in eintraege if e["key"].startswith("h250:")]
+    print(f"Höhenwind-Karten: {len(h)} Einträge h250:… ({h[0]['key'] if h else '–'} … {h[-1]['key'] if h else '–'}), "
+          f"zusammen {len(eintraege) + 1} Schreibzugriffe", flush=True)
     if trocken:
         return
     hochladen(eintraege, {"key": "ec:meta", "value": json.dumps(meta)})
+    h250_pruefen(eintraege)
 
 
 if __name__ == "__main__":
