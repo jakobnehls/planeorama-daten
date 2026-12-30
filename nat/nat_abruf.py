@@ -52,7 +52,8 @@ def zusammenfassung(text):
 
 def senden(text):
     req = urllib.request.Request(os.environ["NAT_URL"], method="POST", data=json.dumps({"text": text}).encode(),
-                                 headers={"x-schluessel": os.environ["NAT_SCHLUESSEL"], "content-type": "application/json"})
+                                 headers={"x-schluessel": os.environ["NAT_SCHLUESSEL"], "content-type": "application/json",
+                                          "User-Agent": "PlaneOrama-NAT/1.0"})  # ohne Kennung lehnt Cloudflare ab (Fehler 1010)
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.status, r.read().decode("utf-8", "replace")
 
