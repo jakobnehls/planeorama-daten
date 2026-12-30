@@ -115,6 +115,8 @@ test.describe("Flugsuche im Browser", () => {
     const anzahl = await page.locator("#samples [data-c]").count();
     test.skip(anzahl === 0, "auch nach 5 s keine Beispiel-Knöpfe auf der Seite");
     for (let i = 0; i < anzahl; i++) {
+      // Am PC verschwinden die Beispiele, sobald ein Flug offen ist (30.12.2026): für jedes Beispiel neu von der Startseite aus
+      if (i > 0) { await page.goto("/"); await page.locator("#samples [data-c]").first().waitFor({ state: "attached", timeout: 5_000 }); }
       const knopf = page.locator("#samples [data-c]").nth(i);
       const code = await knopf.getAttribute("data-c");
       await knopf.click();
